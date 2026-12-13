@@ -155,140 +155,205 @@ class Zombie {
     ctx.save();
     ctx.translate(this.x, this.y);
 
-    // Boss charge telegraph line on floor
+    // Boss charge telegraph lane
     if (this.isBoss && this.chargeWindup > 0) {
       ctx.save();
       ctx.rotate(this.chargeAngle);
-      ctx.strokeStyle = `rgba(239, 68, 68, ${0.45 + Math.sin(time * 24) * 0.35})`;
-      ctx.lineWidth = 22;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(250, 0);
-      ctx.stroke();
+      const warnGrad = ctx.createLinearGradient(0, 0, 270, 0);
+      warnGrad.addColorStop(0, `rgba(239, 68, 68, ${0.5 + Math.sin(time * 24) * 0.25})`);
+      warnGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = warnGrad;
+      ctx.fillRect(0, -16, 270, 32);
       ctx.restore();
     }
 
     ctx.rotate(this.angle);
 
-    const sway = Math.sin(time * 8 + this.wobbleSeed) * 2.5;
-    const lunge = this.lungeAnim > 0 ? Math.sin(this.lungeAnim * Math.PI) * 6 : 0;
+    const gait = Math.sin(time * (this.type === 'runner' ? 14 : 7.5) + this.wobbleSeed);
+    const sway = gait * 2.6;
+    const lunge = this.lungeAnim > 0 ? Math.sin(this.lungeAnim * Math.PI) * 7 : 0;
     const r = this.radius;
 
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
     ctx.beginPath();
-    ctx.ellipse(-2, 4, r * 1.08, r * 0.92, 0, 0, Math.PI * 2);
+    ctx.ellipse(-2, 4, r * 1.12, r * 0.96, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Boss crimson aura ring
+    // Boss pulsing crimson rune circle
     if (this.isBoss) {
-      const pulse = 0.35 + Math.sin(time * 7) * 0.2;
+      const pulse = 0.42 + Math.sin(time * 7) * 0.22;
       ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r + 7, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(0, 0, r + 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = `rgba(249, 115, 22, ${pulse * 0.7})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, 0, r + 14, time * 2, time * 2 + Math.PI * 1.4); ctx.stroke();
     }
 
-    // Reaching arms
-    ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : this.skin;
-    ctx.lineWidth = r * 0.36;
+    // Animated shuffling boots/feet
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath();
+    ctx.ellipse(gait * 4.5, -r * 0.42, r * 0.34, r * 0.22, 0, 0, Math.PI * 2);
+    ctx.ellipse(-gait * 4.5, r * 0.42, r * 0.34, r * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Reaching clawed arms with forearm sleeves + skin hands
+    ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : this.clothes;
+    ctx.lineWidth = r * 0.42;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(r * 0.1, -r * 0.72);
-    ctx.lineTo(r * 1.15 + lunge, -r * 0.42 + sway * 0.5);
-    ctx.moveTo(r * 0.1, r * 0.72);
-    ctx.lineTo(r * 1.15 + lunge, r * 0.42 - sway * 0.5);
+    ctx.moveTo(r * 0.05, -r * 0.74);
+    ctx.lineTo(r * 0.65 + lunge * 0.5, -r * 0.58 + sway * 0.3);
+    ctx.moveTo(r * 0.05, r * 0.74);
+    ctx.lineTo(r * 0.65 + lunge * 0.5, r * 0.58 - sway * 0.3);
     ctx.stroke();
 
-    // Boss giant cleaver blade in right hand
+    ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : this.skin;
+    ctx.lineWidth = r * 0.32;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.55 + lunge * 0.5, -r * 0.58 + sway * 0.3);
+    ctx.lineTo(r * 1.18 + lunge, -r * 0.4 + sway * 0.55);
+    ctx.moveTo(r * 0.55 + lunge * 0.5, r * 0.58 - sway * 0.3);
+    ctx.lineTo(r * 1.18 + lunge, r * 0.4 - sway * 0.55);
+    ctx.stroke();
+
+    // Boss giant steel butcher cleaver with blood edge & gleam
     if (this.isBoss && this.hitFlash <= 0) {
+      ctx.fillStyle = '#3f2314';
+      ctx.fillRect(r * 0.72 + lunge, r * 0.28, 10, 6);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(r * 0.92 + lunge, r * 0.16, r * 0.95, 13);
       ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(r * 0.75 + lunge, r * 0.35, r * 0.9, 8);
+      ctx.fillRect(r * 0.92 + lunge, r * 0.16, r * 0.95, 5);
       ctx.fillStyle = '#dc2626';
-      ctx.fillRect(r * 1.25 + lunge, r * 0.35, r * 0.4, 3);
+      ctx.fillRect(r * 1.15 + lunge, r * 0.42, r * 0.7, 3.5);
     }
 
-    // Torso
+    // Shaded Torso / Shoulders
     ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : this.clothes;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(-2, 0, r * 0.8, r * 1.04, 0, 0, Math.PI * 2);
+    ctx.ellipse(-2, 0, r * 0.82, r * 1.05, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Exploder glowing toxic sacs
+    // Torn shirt bloodstains on chest/back
+    if (this.hitFlash <= 0 && !this.isBoss && this.type !== 'brute') {
+      ctx.fillStyle = 'rgba(136, 19, 25, 0.58)';
+      ctx.beginPath();
+      ctx.arc(-3, -r * 0.25, r * 0.32, 0, Math.PI * 2);
+      ctx.arc(-5, r * 0.3, r * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Exploder glowing translucent bio-pustules
     if (this.explodes && this.hitFlash <= 0) {
       const pulse = 0.65 + Math.sin(time * 10 + this.wobbleSeed) * 0.35;
       ctx.fillStyle = `rgba(163, 230, 53, ${pulse})`;
       ctx.beginPath();
-      ctx.arc(-4, -r * 0.45, r * 0.36, 0, Math.PI * 2);
-      ctx.arc(-5, r * 0.42, r * 0.32, 0, Math.PI * 2);
+      ctx.arc(-4, -r * 0.48, r * 0.38, 0, Math.PI * 2);
+      ctx.arc(-6, r * 0.44, r * 0.34, 0, Math.PI * 2);
       ctx.fill();
-    }
-
-    // Spitter glowing acid crest
-    if (this.ranged && this.hitFlash <= 0) {
-      ctx.fillStyle = '#a3e635';
+      ctx.fillStyle = '#ecfccb';
       ctx.beginPath();
-      ctx.arc(-5, 0, r * 0.38, 0, Math.PI * 2);
+      ctx.arc(-3, -r * 0.52, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(-5, r * 0.4, r * 0.12, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Brute / Boss shoulder armor spikes
+    // Spitter mutated glowing spine & throat sac
+    if (this.ranged && this.hitFlash <= 0) {
+      const swell = 1 + Math.sin(time * 8 + this.wobbleSeed) * 0.15;
+      ctx.fillStyle = '#a3e635';
+      ctx.beginPath(); ctx.arc(-6, 0, r * 0.38 * swell, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ecfccb';
+      ctx.beginPath(); ctx.arc(-6, 0, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Brute / Boss riveted steel armor pauldrons & spikes
     if ((this.type === 'brute' || this.isBoss) && this.hitFlash <= 0) {
       ctx.fillStyle = this.isBoss ? '#7f1d1d' : '#475569';
-      ctx.fillRect(-r * 0.5, -r * 1.05, r * 0.78, r * 0.42);
-      ctx.fillRect(-r * 0.5, r * 0.63, r * 0.78, r * 0.42);
+      ctx.strokeStyle = this.isBoss ? '#fca5a5' : '#94a3b8';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-r * 0.52, -r * 1.08, r * 0.84, r * 0.44);
+      ctx.strokeRect(-r * 0.52, -r * 1.08, r * 0.84, r * 0.44);
+      ctx.fillRect(-r * 0.52, r * 0.64, r * 0.84, r * 0.44);
+      ctx.strokeRect(-r * 0.52, r * 0.64, r * 0.84, r * 0.44);
+      // Shoulder rivets / spikes
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(-r * 0.1, -r * 0.86, 2.4, 0, Math.PI * 2);
+      ctx.arc(-r * 0.1, r * 0.86, 2.4, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // Head
-    ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : this.skin;
+    // Shaded Head with radial volume highlight
+    if (this.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+    } else {
+      const hg = ctx.createRadialGradient(r * 0.3, -r * 0.15, 1, r * 0.18, 0, r * 0.66);
+      hg.addColorStop(0, this.skin);
+      hg.addColorStop(1, '#1e281d');
+      ctx.fillStyle = hg;
+    }
     ctx.beginPath();
     ctx.arc(r * 0.18, 0, r * 0.62, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-    // Eyes
+    // Brute cracked riot helmet / Boss iron skull crown
+    if ((this.type === 'brute' || this.isBoss) && this.hitFlash <= 0) {
+      ctx.fillStyle = this.isBoss ? '#27272a' : '#334155';
+      ctx.beginPath();
+      ctx.arc(r * 0.1, 0, r * 0.64, Math.PI * 0.5, Math.PI * 1.5);
+      ctx.fill();
+    }
+
+    // Glowing predator eyes with mini halo
     if (this.hitFlash <= 0) {
       ctx.fillStyle = this.eye;
       ctx.beginPath();
-      ctx.arc(r * 0.52, -r * 0.22, Math.max(1.8, r * 0.13), 0, Math.PI * 2);
-      ctx.arc(r * 0.52, r * 0.22, Math.max(1.8, r * 0.13), 0, Math.PI * 2);
+      ctx.arc(r * 0.52, -r * 0.22, Math.max(2, r * 0.13), 0, Math.PI * 2);
+      ctx.arc(r * 0.52, r * 0.22, Math.max(2, r * 0.13), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(r * 0.54, -r * 0.22, Math.max(0.9, r * 0.05), 0, Math.PI * 2);
+      ctx.arc(r * 0.54, r * 0.22, Math.max(0.9, r * 0.05), 0, Math.PI * 2);
       ctx.fill();
     }
 
     ctx.restore();
 
-    // Status Effect Visuals (Burning orange flames & Shocked cyan sparks)
+    // Status Effect Visuals (Burning flames & Electric shock arcs)
     if (this.burnTimer > 0) {
       ctx.save();
       const f1 = Math.sin(time * 22 + this.wobbleSeed) * 3;
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.78)';
-      ctx.beginPath();
-      ctx.arc(this.x + f1, this.y - r * 0.45, r * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
-      ctx.beginPath();
-      ctx.arc(this.x - f1 * 0.6, this.y - r * 0.55, r * 0.24, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.82)';
+      ctx.beginPath(); ctx.arc(this.x + f1, this.y - r * 0.45, r * 0.46, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.9)';
+      ctx.beginPath(); ctx.arc(this.x - f1 * 0.6, this.y - r * 0.55, r * 0.24, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
     if (this.shockTimer > 0) {
       ctx.save();
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(this.x, this.y, r + 4, (time * 8) % (Math.PI * 2), (time * 8) % (Math.PI * 2) + 2.2);
-      ctx.stroke();
+      ctx.lineWidth = 2.2;
+      const a0 = (time * 9 + this.wobbleSeed) % (Math.PI * 2);
+      ctx.beginPath(); ctx.arc(this.x, this.y, r + 4, a0, a0 + 2.3); ctx.stroke();
       ctx.restore();
     }
 
-    // Mini HP bar for damaged non-boss zombies
+    // Sleek Mini HP bar for damaged non-boss zombies
     if (!this.isBoss && this.hp < this.maxHp && this.hp > 0) {
-      const bw = r * 2.1;
-      const bh = 4;
-      const bx = this.x - bw / 2;
-      const by = this.y - r - 10;
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-      ctx.fillRect(bx, by, bw, bh);
+      const bw = r * 2.1, bh = 4;
+      const bx = this.x - bw / 2, by = this.y - r - 11;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
       ctx.fillStyle = this.type === 'brute' ? '#f97316' : '#ef4444';
       ctx.fillRect(bx, by, bw * Math.max(0, this.hp / this.maxHp), bh);
     }
@@ -310,40 +375,57 @@ class AutoTurret {
   draw(ctx) {
     ctx.save();
     ctx.translate(this.x, this.y);
+
+    // Shadow + 3 splayed steel tripod legs
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath(); ctx.arc(2, 4, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const a = i * (Math.PI * 2 / 3) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18); ctx.stroke();
+    }
+
+    // Armored swivel base
     ctx.fillStyle = '#334155';
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
+    // Rotating turret chassis + twin barrels
     ctx.rotate(this.angle);
     ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-8, -7, 18, 14);
-    ctx.fillStyle = '#64748b';
-    ctx.fillRect(8, -3, 15, 6);
+    ctx.fillRect(-9, -8, 19, 16);
+    ctx.strokeStyle = '#475569'; ctx.lineWidth = 1.2;
+    ctx.strokeRect(-9, -8, 19, 16);
+    // Twin gun barrels
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(9, -4.5, 16, 3);
+    ctx.fillRect(9, 1.5, 16, 3);
+    // Active targeting status LED
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(-2, 0, 2.5, 0, Math.PI * 2); ctx.fill();
 
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(23, 0);
-    ctx.lineTo(130, 0);
-    ctx.stroke();
+    // Crisp red laser beam
+    const lg = ctx.createLinearGradient(25, 0, 155, 0);
+    lg.addColorStop(0, 'rgba(239, 68, 68, 0.5)');
+    lg.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.strokeStyle = lg;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(25, 0); ctx.lineTo(155, 0); ctx.stroke();
 
     if (this.muzzleFlash > 0) {
       ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.arc(25, 0, 7, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(28, 0, 8, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
 
     const ratio = this.ammo / this.maxAmmo;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.fillRect(this.x - 16, this.y + 18, 32, 4);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.fillRect(this.x - 16, this.y + 19, 32, 4);
     ctx.fillStyle = ratio > 0.3 ? '#38bdf8' : '#ef4444';
-    ctx.fillRect(this.x - 16, this.y + 18, 32 * ratio, 4);
+    ctx.fillRect(this.x - 16, this.y + 19, 32 * ratio, 4);
   }
 }
 

@@ -121,12 +121,19 @@
     btnMute: document.getElementById('btn-mute'),
   };
 
-  // Rain streaks
+  // Rain streaks & drifting exterior fog wisps
   const rainDrops = Array.from({ length: 120 }, () => ({
     x: Math.random() * 1680,
     y: Math.random() * 1160,
     len: 12 + Math.random() * 16,
     speed: 480 + Math.random() * 240,
+  }));
+
+  const fogWisps = Array.from({ length: 18 }, (_, i) => ({
+    x: (i * 117) % 1680,
+    y: (i * 89) % 1160,
+    r: 95 + (i % 4) * 42,
+    speed: 14 + (i % 5) * 6,
   }));
 
   // World & State
@@ -262,6 +269,7 @@
       kills: 0, score: 0,
       combo: 0, comboTimer: 0, comboMaxTime: 3.6,
       doubleDmgTimer: 0, frenzyTimer: 0,
+      walkCycle: 0,
       input: { w: false, a: false, s: false, d: false, e: false, down: false, angle: 0, wx: sp.x, wy: sp.y },
     };
   }
@@ -1300,6 +1308,10 @@
       if (r.y > map.height) { r.y = -20; r.x = Math.random() * map.width; }
       if (r.x < 0) r.x += map.width;
     }
+    for (const f of fogWisps) {
+      f.x += f.speed * dt;
+      if (f.x - f.r > map.width) f.x = -f.r;
+    }
 
     // Storm lightning flash decay
     if (lightningFlash > 0) lightningFlash = Math.max(0, lightningFlash - dt * 2.4);
@@ -1409,6 +1421,7 @@
           const len = Math.hypot(mx, my);
           p.x += (mx / len) * moveSpeed * dt;
           p.y += (my / len) * moveSpeed * dt;
+          p.walkCycle = (p.walkCycle || 0) + dt * 13;
         }
       }
 
@@ -1896,8 +1909,10 @@
     const me = getMyPlayer();
     const lerpFactor = Math.min(1, dt * 18);
     for (const p of players) {
+      const moved = Math.hypot(p.tx - p.x, p.ty - p.y);
       p.x += (p.tx - p.x) * lerpFactor;
       p.y += (p.ty - p.y) * lerpFactor;
+      if (moved > 1.2) p.walkCycle = (p.walkCycle || 0) + dt * 13;
       if (p.id === myPlayerId && !p.dead) {
         p.angle = Math.atan2(mouse.worldY - p.y, mouse.worldX - p.x);
       } else {
@@ -2053,23 +2068,30 @@
       ctx.restore();
     }
 
-    // 6. Bullets & Acid Bolts
+    // 6. Glowing Multi-Layer Bullets & Acid Bolts
     const activeBullets = Net.mode === 'client' ? clientBullets : bullets;
     for (const b of activeBullets) {
       ctx.save();
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = b.width;
+      const x0 = b.vx !== undefined ? b.prevX - b.vx * 0.018 : b.prevX;
+      const y0 = b.vy !== undefined ? b.prevY - b.vy * 0.018 : b.prevY;
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      if (b.vx !== undefined) ctx.moveTo(b.prevX - b.vx * 0.015, b.prevY - b.vy * 0.015);
-      else ctx.moveTo(b.prevX, b.prevY);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
+      // Outer colored glow trail
+      ctx.strokeStyle = b.color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = b.width * 2.2;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(b.x, b.y); ctx.stroke();
+      // Crisp bright inner core
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.95;
+      ctx.lineWidth = Math.max(1.2, b.width * 0.72);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(b.x, b.y); ctx.stroke();
       ctx.restore();
     }
 
     const activeAcid = Net.mode === 'client' ? clientAcidBolts : acidBolts;
     for (const ab of activeAcid) {
+      ctx.fillStyle = 'rgba(163, 230, 53, 0.35)';
+      ctx.beginPath(); ctx.arc(ab.x, ab.y, 10, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#a3e635';
       ctx.beginPath(); ctx.arc(ab.x, ab.y, 5.5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ecfccb';
@@ -2098,12 +2120,23 @@
       ctx.restore();
     }
 
-    // 9. Exterior Rain Streaks
-    ctx.save();
-    ctx.strokeStyle = isBloodMoon() ? 'rgba(255, 165, 175, 0.24)' : 'rgba(180, 210, 255, 0.22)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
+    // 9. Swaying Exterior Tree Canopies (drawn over ground/entities for true depth!)
+    map.drawCanopies(ctx, gameTime);
+
+    // 10. Drifting Cold Night Fog Wisps + Slanted Rain Streaks (ONLY outside the house roof!)
     const hb = map.house;
+    ctx.save();
+    for (const f of fogWisps) {
+      if (f.x > hb.x - 20 && f.x < hb.x + hb.w + 20 && f.y > hb.y - 20 && f.y < hb.y + hb.h + 20) continue;
+      const fg = ctx.createRadialGradient(f.x, f.y, 8, f.x, f.y, f.r);
+      fg.addColorStop(0, isBloodMoon() ? 'rgba(180, 90, 105, 0.09)' : 'rgba(165, 195, 225, 0.08)');
+      fg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = isBloodMoon() ? 'rgba(255, 165, 175, 0.25)' : 'rgba(180, 215, 255, 0.24)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
     for (const r of rainDrops) {
       if (r.x > hb.x && r.x < hb.x + hb.w && r.y > hb.y && r.y < hb.y + hb.h) continue;
       ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - r.len * 0.22, r.y + r.len);
@@ -2113,8 +2146,11 @@
 
     ctx.restore();
 
-    // 10. Dynamic Night / Blood Moon Lighting + Storm Flash
+    // 11. Dynamic Night / Blood Moon Lighting Pass (Multiply)
     renderLighting(camX, camY, w, h);
+
+    // 12. Cinematic Additive Glow / Bloom Pass (makes fire, lasers, lamps, arcs & flashes POP!)
+    renderBloom(camX, camY, w, h);
 
     // 11. World Overlays (Name tags, Pings, Float Texts, Breach Badges)
     ctx.save();
@@ -2233,14 +2269,45 @@
     const rw = radarCanvas.width, rh = radarCanvas.height;
     const sx = rw / map.width, sy = rh / map.height;
 
-    radarCtx.fillStyle = 'rgba(7, 12, 18, 0.92)';
+    // Motion-tracker dark green/slate backdrop + concentric range rings
+    radarCtx.fillStyle = 'rgba(5, 14, 18, 0.94)';
     radarCtx.fillRect(0, 0, rw, rh);
+
+    radarCtx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+    radarCtx.lineWidth = 1;
+    for (const rad of [22, 44, 66]) {
+      radarCtx.beginPath();
+      radarCtx.arc(rw / 2, rh / 2, rad, 0, Math.PI * 2);
+      radarCtx.stroke();
+    }
+    radarCtx.beginPath();
+    radarCtx.moveTo(rw / 2, 0); radarCtx.lineTo(rw / 2, rh);
+    radarCtx.moveTo(0, rh / 2); radarCtx.lineTo(rw, rh / 2);
+    radarCtx.stroke();
+
+    // Rotating Motion-Tracker Radar Sweep Beam!
+    const sweepAng = (gameTime * 2.1) % (Math.PI * 2);
+    radarCtx.save();
+    radarCtx.translate(rw / 2, rh / 2);
+    radarCtx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+    radarCtx.beginPath();
+    radarCtx.moveTo(0, 0);
+    radarCtx.arc(0, 0, 95, sweepAng - 0.55, sweepAng);
+    radarCtx.closePath();
+    radarCtx.fill();
+    radarCtx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    radarCtx.lineWidth = 1.2;
+    radarCtx.beginPath();
+    radarCtx.moveTo(0, 0);
+    radarCtx.lineTo(Math.cos(sweepAng) * 95, Math.sin(sweepAng) * 95);
+    radarCtx.stroke();
+    radarCtx.restore();
 
     // House footprint
     const hb = map.house;
-    radarCtx.fillStyle = 'rgba(55, 65, 81, 0.45)';
+    radarCtx.fillStyle = 'rgba(56, 82, 102, 0.34)';
     radarCtx.fillRect(hb.x * sx, hb.y * sy, hb.w * sx, hb.h * sy);
-    radarCtx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
+    radarCtx.strokeStyle = 'rgba(148, 197, 224, 0.58)';
     radarCtx.lineWidth = 1.2;
     radarCtx.strokeRect(hb.x * sx, hb.y * sy, hb.w * sx, hb.h * sy);
 
@@ -2301,35 +2368,129 @@
     if (p.invuln > 0 && Math.floor(gameTime * 22) % 2 === 0 && p.dashTimer <= 0) ctx.globalAlpha = 0.55;
     ctx.rotate(p.angle);
 
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-    ctx.beginPath(); ctx.ellipse(-2, 4, 16, 14, 0, 0, Math.PI * 2); ctx.fill();
+    // Subtle Tactical Laser Sight extending from barrel (makes aiming feel crisp!)
+    if (!p.downed) {
+      const laserLen = wDef.id === 'sniper' ? 320 : (wDef.isFlame ? 115 : 195);
+      const laserCol = wDef.isTesla ? 'rgba(56, 189, 248,' : (wDef.isFlame ? 'rgba(251, 146, 60,' : 'rgba(239, 68, 68,');
+      const lg = ctx.createLinearGradient(wDef.barrelLen + 6, 2, wDef.barrelLen + laserLen, 2);
+      lg.addColorStop(0, `${laserCol} 0.42)`);
+      lg.addColorStop(1, `${laserCol} 0)`);
+      ctx.strokeStyle = lg;
+      ctx.lineWidth = wDef.id === 'sniper' ? 1.6 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(wDef.barrelLen + 6, 2);
+      ctx.lineTo(wDef.barrelLen + laserLen, 2);
+      ctx.stroke();
+    }
 
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.beginPath(); ctx.ellipse(-2, 4, 17, 15, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Animated stepping boots
+    const step = Math.sin(p.walkCycle || 0) * 5.2;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.ellipse(step, -6.5, 5.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(-step, 6.5, 5.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tactical Survival Backpack behind shoulders
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-15, -10, 9, 20);
+    ctx.strokeRect(-15, -10, 9, 20);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(-13.5, -7, 3, 14);
+
+    // Tactical Jacket & Armor Vest
     ctx.fillStyle = p.downed ? '#7f1d1d' : pal.fill;
     ctx.strokeStyle = p.downed ? '#fca5a5' : pal.stroke;
     ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(-2, 0, 12, 15, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(-1, 0, 11.5, 15.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
+    // Shoulder pads & chest rig straps
     if (!p.downed) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+      ctx.fillRect(-5, -11, 8, 22);
+      ctx.fillStyle = pal.tag;
+      ctx.fillRect(-4, -14, 6, 4);
+      ctx.fillRect(-4, 10, 6, 4);
+
+      // Arms & Hands gripping weapon
       ctx.fillStyle = '#f1c27d';
-      ctx.beginPath(); ctx.arc(10, 7, 4.5, 0, Math.PI * 2); ctx.arc(14, 2, 4.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(10, 8, 4.3, 0, Math.PI * 2); ctx.arc(15, 2.5, 4.1, 0, Math.PI * 2); ctx.fill();
 
-      ctx.fillStyle = wDef.color;
-      ctx.fillRect(6, -1, wDef.barrelLen, 6);
-      ctx.fillStyle = wDef.isTesla ? '#38bdf8' : (wDef.isFlame ? '#f97316' : '#0f172a');
-      ctx.fillRect(wDef.barrelLen + 2, 0.5, 6, 3);
+      // Custom Detailed Weapon Art for all 6 weapons!
+      if (wDef.id === 'pistol') {
+        ctx.fillStyle = '#475569'; ctx.fillRect(8, -0.5, 15, 5);
+        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(10, 0, 12, 2);
+      } else if (wDef.id === 'shotgun') {
+        ctx.fillStyle = '#78350f'; ctx.fillRect(2, -1, 12, 6); // wood stock
+        ctx.fillStyle = '#334155'; ctx.fillRect(12, -1.5, 18, 6.5); // heavy barrel
+        ctx.fillStyle = '#92400e'; ctx.fillRect(17, 0.5, 8, 5); // pump grip
+        ctx.fillStyle = '#94a3b8'; ctx.fillRect(14, -1, 16, 2);
+      } else if (wDef.id === 'rifle') {
+        ctx.fillStyle = '#1e293b'; ctx.fillRect(4, -1.5, 24, 6.5);
+        ctx.fillStyle = '#475569'; ctx.fillRect(13, 4, 6, 5); // curved mag peek
+        ctx.fillStyle = '#94a3b8'; ctx.fillRect(26, 0, 8, 3.2); // muzzle brake
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(10, -0.5, 9, 2); // rail
+      } else if (wDef.id === 'sniper') {
+        ctx.fillStyle = '#334155'; ctx.fillRect(1, -1.5, 22, 6);
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(21, 0, 18, 3); // long heavy barrel
+        ctx.fillStyle = '#475569'; ctx.fillRect(10, -4, 12, 3.5); // scope body
+        ctx.fillStyle = '#38bdf8'; ctx.fillRect(20, -3.5, 2.5, 2.5); // blue optic lens glint
+      } else if (wDef.id === 'flamethrower') {
+        ctx.fillStyle = '#b91c1c'; ctx.fillRect(4, -3.5, 15, 8.5); // red pressurized fuel tank
+        ctx.fillStyle = '#fbbf24'; ctx.fillRect(7, -2.5, 3, 6.5); // yellow hazard stripe
+        ctx.fillStyle = '#475569'; ctx.fillRect(18, -1, 13, 5); // nozzle pipe
+        // Flickering blue pilot flame always lit!
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); ctx.arc(33, 1.5, 2.8 + Math.sin(gameTime * 35) * 0.8, 0, Math.PI * 2); ctx.fill();
+      } else if (wDef.id === 'tesla') {
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(4, -2.5, 22, 8);
+        ctx.fillStyle = '#0284c7'; ctx.fillRect(10, -1.5, 11, 6); // glowing coils
+        ctx.fillStyle = '#7dd3fc';
+        ctx.fillRect(12, -1, 2, 5); ctx.fillRect(16, -1, 2, 5);
+        // Forked energy prongs
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(26, -2.5, 8, 2); ctx.fillRect(26, 3.5, 8, 2);
+        // Idle electric spark between prongs
+        if (Math.sin(gameTime * 28) > 0.2) {
+          ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(33, -1.5); ctx.lineTo(31, 1); ctx.lineTo(33, 3.5); ctx.stroke();
+        }
+      }
 
+      // Dramatic Starburst Muzzle Flash
       if (p.muzzleFlash > 0) {
-        ctx.fillStyle = wDef.isTesla ? '#7dd3fc' : '#fef08a';
-        ctx.beginPath(); ctx.arc(wDef.barrelLen + 10, 2, wDef.muzzleSize * 0.45, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = wDef.isTesla ? '#0284c7' : '#fb923c';
-        ctx.beginPath(); ctx.arc(wDef.barrelLen + 14, 2, wDef.muzzleSize * 0.25, 0, Math.PI * 2); ctx.fill();
+        const mx = wDef.barrelLen + 11;
+        ctx.fillStyle = wDef.isTesla ? '#38bdf8' : '#fb923c';
+        ctx.beginPath();
+        ctx.moveTo(mx - 4, 2); ctx.lineTo(mx + wDef.muzzleSize * 0.9, 2);
+        ctx.lineTo(mx + 2, -wDef.muzzleSize * 0.4); ctx.lineTo(mx + 4, 2);
+        ctx.lineTo(mx + 2, wDef.muzzleSize * 0.4 + 4);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(mx + 1, 2, wDef.muzzleSize * 0.28, 0, Math.PI * 2); ctx.fill();
       }
     }
 
-    ctx.fillStyle = '#f1c27d';
+    // Radial-shaded Head + Tactical Beanie / Headset
+    const headG = ctx.createRadialGradient(2.5, -2, 1, 0, 0, 10);
+    headG.addColorStop(0, '#fbd3a2');
+    headG.addColorStop(1, '#c68d57');
+    ctx.fillStyle = headG;
     ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2); ctx.fill();
+
     ctx.fillStyle = '#1e293b';
-    ctx.beginPath(); ctx.arc(-2, 0, 9, Math.PI * 0.55, Math.PI * 1.45); ctx.fill();
+    ctx.beginPath(); ctx.arc(-1.8, 0, 9.2, Math.PI * 0.52, Math.PI * 1.48); ctx.fill();
+    // Tactical headset earcups
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-3.5, -10.5, 5, 3);
+    ctx.fillRect(-3.5, 7.5, 5, 3);
+
     ctx.restore();
 
     if (p.reloading && !p.downed) {
@@ -2341,6 +2502,81 @@
       ctx.beginPath(); ctx.arc(p.x, p.y, 24, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2); ctx.stroke();
       ctx.restore();
     }
+  }
+
+  // Cinematic Additive Bloom Pass — makes lamps, fire, lightning, muzzle flashes & boss eyes POP!
+  function renderBloom(camX, camY, w, h) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(w / 2 - camX, h / 2 - camY);
+
+    // Soft warm ceiling & porch lamp bloom halos
+    for (const l of map.lights) {
+      const flk = 1 - Math.sin(gameTime * 13 + l.x) * l.flicker;
+      const r = l.radius * 0.38 * flk;
+      const g = ctx.createRadialGradient(l.x, l.y, 2, l.x, l.y, r);
+      g.addColorStop(0, l.warm ? 'rgba(255, 200, 120, 0.14)' : 'rgba(180, 225, 255, 0.11)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(l.x, l.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Subtle Volumetric Flashlight Glare Cone
+    for (const p of players) {
+      if (p.dead || p.downed) continue;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      const vg = ctx.createRadialGradient(18, 0, 4, 18, 0, 235);
+      vg.addColorStop(0, 'rgba(255, 248, 220, 0.13)');
+      vg.addColorStop(0.5, 'rgba(220, 240, 255, 0.05)');
+      vg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = vg;
+      ctx.beginPath(); ctx.moveTo(12, 0); ctx.arc(12, 0, 235, -0.26, 0.26); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    // Dynamic flashes (muzzle flash, explosions, generator shock)
+    for (const dl of dynamicLights) {
+      const a = (dl.life / dl.maxLife) * 0.42;
+      const g = ctx.createRadialGradient(dl.x, dl.y, 3, dl.x, dl.y, dl.radius * 0.65);
+      g.addColorStop(0, dl.color);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(dl.x, dl.y, dl.radius * 0.65, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Molotov fire pools & toxic acid pools subtle glow
+    for (const hz of hazards) {
+      const g = ctx.createRadialGradient(hz.x, hz.y, 6, hz.x, hz.y, hz.radius * 1.45);
+      g.addColorStop(0, hz.kind === 'fire' ? 'rgba(255, 130, 35, 0.26)' : 'rgba(132, 204, 22, 0.16)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(hz.x, hz.y, hz.radius * 1.45, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Generator ready glow
+    if (map.generatorCd <= 0) {
+      const gx = map.generator.x + map.generator.w / 2;
+      const gy = map.generator.y + map.generator.h / 2;
+      const gg = ctx.createRadialGradient(gx, gy, 4, gx, gy, 65);
+      gg.addColorStop(0, `rgba(56, 189, 248, ${0.18 + Math.sin(gameTime * 6) * 0.08})`);
+      gg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(gx, gy, 65, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Lightning arcs glow halo
+    for (const la of lightningArcs) {
+      const a = (la.life / la.maxLife) * 0.5;
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.strokeStyle = la.color; ctx.lineWidth = 10; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(la.x1, la.y1); ctx.lineTo(la.x2, la.y2); ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
   }
 
   function renderLighting(camX, camY, w, h) {

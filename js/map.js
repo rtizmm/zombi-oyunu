@@ -1,4 +1,4 @@
-// Safehouse 2D Map, Barricades, Collision, and Flow-Field Pathfinding
+// Safehouse 2D Map v3.0 — Pre-baked High-Detail Procedural Textures, AO Shadows, Furniture, Props & Flow-Field AI
 class SafehouseMap {
   constructor() {
     this.width = 1680;
@@ -16,25 +16,20 @@ class SafehouseMap {
       { x: 360, y: 240, w: 160, h: 20, exterior: true },
       { x: 600, y: 240, w: 400, h: 20, exterior: true },
       { x: 1080, y: 240, w: 240, h: 20, exterior: true },
-
       // South exterior wall (gaps at 520..600 and 960..1040)
       { x: 360, y: 900, w: 160, h: 20, exterior: true },
       { x: 600, y: 900, w: 360, h: 20, exterior: true },
       { x: 1040, y: 900, w: 280, h: 20, exterior: true },
-
       // West exterior wall (gap at 520..600)
       { x: 360, y: 260, w: 20, h: 260, exterior: true },
       { x: 360, y: 600, w: 20, h: 300, exterior: true },
-
       // East exterior wall (gap at 520..600)
       { x: 1300, y: 260, w: 20, h: 260, exterior: true },
       { x: 1300, y: 600, w: 20, h: 300, exterior: true },
-
-      // Interior divider walls (wide archways for fluid kiting)
+      // Interior divider walls
       { x: 800, y: 260, w: 18, h: 120, exterior: false },
       { x: 800, y: 540, w: 18, h: 120, exterior: false },
       { x: 800, y: 800, w: 18, h: 100, exterior: false },
-
       { x: 380, y: 660, w: 140, h: 18, exterior: false },
       { x: 680, y: 660, w: 120, h: 18, exterior: false },
     ];
@@ -54,22 +49,34 @@ class SafehouseMap {
     this.generatorCd = 0;
     this.generatorMaxCd = 38;
 
-    // Interior warm light fixtures
+    // Warm interior ceiling lamps + porch lanterns
     this.lights = [
-      { x: 585, y: 450, radius: 260, color: 'rgba(255, 206, 130, 0.24)', flicker: 0.04 },
-      { x: 1060, y: 440, radius: 260, color: 'rgba(220, 240, 255, 0.2)', flicker: 0.02 },
-      { x: 585, y: 785, radius: 230, color: 'rgba(255, 195, 118, 0.2)', flicker: 0.06 },
-      { x: 1065, y: 745, radius: 250, color: 'rgba(255, 214, 145, 0.24)', flicker: 0.03 },
+      { x: 585, y: 450, radius: 275, color: 'rgba(255, 206, 130, 0.28)', flicker: 0.035, warm: true },
+      { x: 1060, y: 440, radius: 275, color: 'rgba(215, 238, 255, 0.24)', flicker: 0.015, warm: false },
+      { x: 585, y: 785, radius: 245, color: 'rgba(255, 190, 110, 0.24)', flicker: 0.055, warm: true },
+      { x: 1065, y: 745, radius: 265, color: 'rgba(255, 214, 145, 0.28)', flicker: 0.025, warm: true },
+      // Exterior porch lanterns (dim warm pool outside front/back doors!)
+      { x: 1000, y: 942, radius: 135, color: 'rgba(255, 180, 95, 0.22)', flicker: 0.07, warm: true },
+      { x: 1340, y: 560, radius: 125, color: 'rgba(255, 180, 95, 0.20)', flicker: 0.06, warm: true },
     ];
 
-    // Exterior decorative trees/bushes around perimeter (visual atmosphere)
+    // Exterior trees & foliage clusters
     this.trees = [
-      { x: 120, y: 120, r: 46 }, { x: 260, y: 95, r: 38 },
-      { x: 1460, y: 115, r: 50 }, { x: 1560, y: 240, r: 42 },
-      { x: 135, y: 990, r: 52 }, { x: 245, y: 1060, r: 36 },
-      { x: 1480, y: 1010, r: 48 }, { x: 1575, y: 890, r: 38 },
-      { x: 830, y: 82, r: 40 }, { x: 150, y: 420, r: 36 },
-      { x: 1520, y: 440, r: 40 }, { x: 140, y: 740, r: 44 },
+      { x: 118, y: 118, r: 50, seed: 1.1 }, { x: 260, y: 92, r: 40, seed: 2.4 },
+      { x: 1465, y: 112, r: 54, seed: 3.7 }, { x: 1568, y: 242, r: 44, seed: 4.2 },
+      { x: 132, y: 992, r: 54, seed: 5.1 }, { x: 248, y: 1068, r: 38, seed: 6.3 },
+      { x: 1485, y: 1012, r: 50, seed: 7.4 }, { x: 1580, y: 892, r: 40, seed: 8.2 },
+      { x: 830, y: 78, r: 42, seed: 9.5 }, { x: 145, y: 420, r: 38, seed: 10.1 },
+      { x: 1525, y: 438, r: 42, seed: 11.3 }, { x: 138, y: 740, r: 46, seed: 12.6 },
+    ];
+
+    // Exterior reflective rain puddles
+    this.puddles = [
+      { x: 250, y: 560, rx: 46, ry: 26 },
+      { x: 1440, y: 720, rx: 52, ry: 30 },
+      { x: 760, y: 1030, rx: 58, ry: 24 },
+      { x: 1180, y: 130, rx: 48, ry: 25 },
+      { x: 480, y: 140, rx: 40, ry: 22 },
     ];
 
     this.resetBarricades(0);
@@ -81,26 +88,335 @@ class SafehouseMap {
     this.staticBlocked = new Uint8Array(this.cols * this.rows);
     this._bakeStaticGrid();
 
-    // Offscreen floor decal canvas (persistent blood splatters & scorch marks)
+    // Offscreen floor decal canvas (blood, scorch marks, shattered glass)
     this.decalCanvas = document.createElement('canvas');
     this.decalCanvas.width = this.width;
     this.decalCanvas.height = this.height;
     this.decalCtx = this.decalCanvas.getContext('2d');
+
+    // Offscreen pre-baked static terrain & house floor texture (high detail, zero per-frame cost!)
+    this.staticCanvas = document.createElement('canvas');
+    this.staticCanvas.width = this.width;
+    this.staticCanvas.height = this.height;
+    this._bakeStaticVisuals();
+  }
+
+  _seededRand(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  _bakeStaticVisuals() {
+    const ctx = this.staticCanvas.getContext('2d');
+    const rand = this._seededRand(20261213);
+
+    // 1. Rich Night Lawn / Yard Base
+    const bgGrad = ctx.createRadialGradient(840, 580, 260, 840, 580, 1080);
+    bgGrad.addColorStop(0, '#1c2b21');
+    bgGrad.addColorStop(0.65, '#142018');
+    bgGrad.addColorStop(1, '#0c140f');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Organic soil & moss dappled patches
+    for (let i = 0; i < 260; i++) {
+      const x = rand() * this.width;
+      const y = rand() * this.height;
+      if (x > 340 && x < 1340 && y > 220 && y < 940) continue;
+      const r = 18 + rand() * 52;
+      ctx.fillStyle = rand() < 0.5 ? 'rgba(11, 20, 14, 0.34)' : 'rgba(35, 52, 36, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * (0.6 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fine grass blade tufts
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 950; i++) {
+      const x = rand() * this.width;
+      const y = rand() * this.height;
+      if (x > 350 && x < 1330 && y > 230 && y < 930) continue;
+      ctx.strokeStyle = rand() < 0.5 ? 'rgba(54, 82, 58, 0.35)' : 'rgba(26, 44, 30, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 6, y - 4 - rand() * 6);
+      ctx.stroke();
+    }
+
+    // Wet puddles reflecting dim sky
+    for (const p of this.puddles) {
+      const pg = ctx.createRadialGradient(p.x - 6, p.y - 4, 2, p.x, p.y, p.rx);
+      pg.addColorStop(0, 'rgba(72, 108, 138, 0.32)');
+      pg.addColorStop(0.7, 'rgba(32, 54, 72, 0.26)');
+      pg.addColorStop(1, 'rgba(12, 22, 18, 0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Weathered Stone Pathways & Gravel Driveways
+    this._drawStonePath(ctx, 948, 920, 104, 240, true, rand);
+    this._drawStonePath(ctx, 1320, 514, 360, 92, false, rand);
+
+    // Wooden Front & Back Porches
+    this._drawWoodFloor(ctx, 938, 916, 124, 36, '#4c3423', '#2e1e13', 9, rand);
+    this._drawWoodFloor(ctx, 1316, 508, 36, 104, '#4c3423', '#2e1e13', 10, rand);
+
+    // Outer Wooden Perimeter Fence with posts
+    ctx.strokeStyle = '#3b2b1e';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(18, 18, this.width - 36, this.height - 36);
+    ctx.strokeStyle = '#5a4330';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(17, 17, this.width - 34, this.height - 34);
+    ctx.fillStyle = '#4a3525';
+    for (let x = 18; x <= this.width - 18; x += 64) {
+      ctx.fillRect(x - 4, 14, 8, 8);
+      ctx.fillRect(x - 4, this.height - 22, 8, 8);
+    }
+    for (let y = 18; y <= this.height - 18; y += 64) {
+      ctx.fillRect(14, y - 4, 8, 8);
+      ctx.fillRect(this.width - 22, y - 4, 8, 8);
+    }
+
+    // Exterior foundation drop shadow around the house
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.fillRect(374, 254, 960, 680);
+
+    // 2. HOUSE INTERIOR FLOORS (Rich Wood Grain & Ceramic Tile!)
+    // Living Room (NW)
+    this._drawWoodFloor(ctx, 380, 260, 420, 400, '#563c29', '#382518', 22, rand);
+    // Ornate Patterned Persian Rug
+    this._drawOrnateRug(ctx, 456, 456, 260, 146);
+
+    // Bedroom (SW)
+    this._drawWoodFloor(ctx, 380, 660, 420, 240, '#443022', '#2b1e14', 20, rand);
+    // Small bedside woven runner rug
+    this._drawOrnateRug(ctx, 540, 745, 118, 86, '#284552', '#4c778a', '#9fc5d6');
+
+    // Kitchen (NE) — Checkered Ceramic Tiles with grout & subtle sheen
+    this._drawTileFloor(ctx, 818, 260, 482, 290, 32, '#434c57', '#353c46', rand);
+
+    // Hallway / Entry (SE)
+    this._drawWoodFloor(ctx, 818, 550, 482, 350, '#5a432f', '#3d2c1e', 22, rand);
+
+    // Non-blocking decorative floor details (doormat, scattered crates/papers, power cables!)
+    // Power conduit cables from Generator to North & East walls
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(878, 278); ctx.lineTo(878, 258);
+    ctx.moveTo(914, 299); ctx.lineTo(942, 299); ctx.lineTo(942, 258);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Kitchen wall cabinet & fridge (flush against north-east wall, purely decorative within tile margin)
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.fillRect(1224, 266, 70, 36);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(1228, 262, 64, 34);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(1228, 291, 64, 5);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(1238, 293, 18, 3); // fridge handle
+
+    // Welcome mat inside front door
+    ctx.fillStyle = '#6f4e35';
+    ctx.fillRect(966, 868, 68, 26);
+    ctx.strokeStyle = '#a67f5c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(970, 872, 60, 18);
+
+    // Room floor Ambient Occlusion (soft dark vignette hugging every wall!)
+    this._drawWallAO(ctx);
+
+    // Subtle interior baseboard molding
+    ctx.strokeStyle = 'rgba(28, 20, 14, 0.65)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(381, 261, 918, 638);
+  }
+
+  _drawStonePath(ctx, x, y, w, h, vertical, rand) {
+    // Gravel bed
+    ctx.fillStyle = '#25292e';
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 180; i++) {
+      ctx.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.22)';
+      ctx.fillRect(x + rand() * w, y + rand() * h, 2 + rand() * 3, 2 + rand() * 3);
+    }
+    // Stepping stone slabs
+    const step = 42;
+    if (vertical) {
+      for (let py = y + 18; py < y + h - 18; py += step) {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(x + 15, py + 3, w - 30, 26);
+        ctx.fillStyle = '#363c44';
+        ctx.fillRect(x + 13, py, w - 30, 26);
+        ctx.strokeStyle = '#4c5460';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 14, py + 1, w - 32, 24);
+      }
+    } else {
+      for (let px = x + 18; px < x + w - 18; px += step) {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(px + 3, y + 15, 26, h - 30);
+        ctx.fillStyle = '#363c44';
+        ctx.fillRect(px, y + 13, 26, h - 30);
+        ctx.strokeStyle = '#4c5460';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 1, y + 14, 24, h - 32);
+      }
+    }
+  }
+
+  _drawWoodFloor(ctx, x, y, w, h, base, seam, plankH, rand) {
+    ctx.fillStyle = base;
+    ctx.fillRect(x, y, w, h);
+
+    for (let py = y, row = 0; py < y + h; py += plankH, row++) {
+      const ph = Math.min(plankH, y + h - py);
+      const offset = (row % 2) * 58 + Math.floor(rand() * 14);
+      for (let px = x - offset; px < x + w; px += 116) {
+        const sx = Math.max(x, px);
+        const ex = Math.min(x + w, px + 116);
+        if (ex <= sx) continue;
+        // Subtle per-plank tone variation
+        const shade = (rand() - 0.5) * 16;
+        ctx.fillStyle = shade > 0 ? `rgba(255, 220, 175, ${shade / 240})` : `rgba(0, 0, 0, ${-shade / 160})`;
+        ctx.fillRect(sx, py, ex - sx, ph);
+
+        // Wood grain streak
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+        ctx.fillRect(sx + 6, py + ph * 0.35, Math.max(0, ex - sx - 12), 1.5);
+        ctx.fillRect(sx + 14, py + ph * 0.68, Math.max(0, ex - sx - 24), 1);
+
+        // Plank end seam + tiny nail dots
+        if (px > x) {
+          ctx.strokeStyle = seam;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(px, py); ctx.lineTo(px, py + ph);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(15, 10, 6, 0.45)';
+          ctx.fillRect(px + 3, py + 3, 2, 2);
+          ctx.fillRect(px + 3, py + ph - 5, 2, 2);
+        }
+      }
+      ctx.strokeStyle = seam;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, py); ctx.lineTo(x + w, py);
+      ctx.stroke();
+    }
+  }
+
+  _drawTileFloor(ctx, x, y, w, h, size, c1, c2, rand) {
+    for (let py = y, r = 0; py < y + h; py += size, r++) {
+      for (let px = x, c = 0; px < x + w; px += size, c++) {
+        const tw = Math.min(size, x + w - px);
+        const th = Math.min(size, y + h - py);
+        ctx.fillStyle = (r + c) % 2 === 0 ? c1 : c2;
+        ctx.fillRect(px, py, tw, th);
+        // Gloss bevel on top-left corner of each ceramic tile
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+        ctx.fillRect(px + 1, py + 1, tw - 2, 3);
+        ctx.strokeStyle = 'rgba(12, 16, 22, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 0.5, py + 0.5, tw - 1, th - 1);
+        // Occasional floor scuff
+        if (rand() < 0.08) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+          ctx.fillRect(px + 6, py + 8, 8, 4);
+        }
+      }
+    }
+  }
+
+  _drawOrnateRug(ctx, x, y, w, h, mainCol = '#662428', borderCol = '#9e4738', goldCol = '#d4a359') {
+    ctx.save();
+    // Soft rug drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.fillRect(x + 3, y + 4, w, h);
+
+    // Fringe tassels on left/right edges
+    ctx.strokeStyle = '#c8b496';
+    ctx.lineWidth = 1.5;
+    for (let fy = y + 4; fy < y + h - 2; fy += 6) {
+      ctx.beginPath();
+      ctx.moveTo(x - 6, fy); ctx.lineTo(x, fy);
+      ctx.moveTo(x + w, fy); ctx.lineTo(x + w + 6, fy);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = mainCol;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = 7;
+    ctx.strokeRect(x + 7, y + 7, w - 14, h - 14);
+    ctx.strokeStyle = goldCol;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + 15, y + 15, w - 30, h - 30);
+
+    // Center diamond medallion
+    const cx = x + w / 2, cy = y + h / 2;
+    ctx.fillStyle = borderCol;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 28); ctx.lineTo(cx + 42, cy);
+    ctx.lineTo(cx, cy + 28); ctx.lineTo(cx - 42, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = goldCol;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawWallAO(ctx) {
+    const aoSize = 22;
+    const drawGrad = (x, y, w, h, x1, y1, x2, y2) => {
+      const g = ctx.createLinearGradient(x1, y1, x2, y2);
+      g.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+    };
+    // Interior perimeter AO
+    drawGrad(380, 260, 920, aoSize, 380, 260, 380, 260 + aoSize);
+    drawGrad(380, 900 - aoSize, 920, aoSize, 380, 900, 380, 900 - aoSize);
+    drawGrad(380, 260, aoSize, 640, 380, 260, 380 + aoSize, 260);
+    drawGrad(1300 - aoSize, 260, aoSize, 640, 1300, 260, 1300 - aoSize, 260);
+
+    // Interior divider walls AO
+    for (const w of this.walls) {
+      if (w.exterior) continue;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(w.x - 5, w.y - 5, w.w + 14, w.h + 14);
+    }
   }
 
   clearDecals() {
     this.decalCtx.clearRect(0, 0, this.width, this.height);
   }
 
-  addBloodDecal(x, y, radius, color = 'rgba(135, 18, 22, 0.55)') {
+  addBloodDecal(x, y, radius, color = 'rgba(135, 18, 22, 0.58)') {
     const ctx = this.decalCtx;
     ctx.save();
+    // Darker core pool + scattered splatter droplets
     ctx.fillStyle = color;
-    const blobs = 3 + Math.floor(Math.random() * 4);
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    const blobs = 5 + Math.floor(Math.random() * 5);
     for (let i = 0; i < blobs; i++) {
       const a = Math.random() * Math.PI * 2;
-      const d = Math.random() * radius * 0.9;
-      const r = radius * (0.25 + Math.random() * 0.55);
+      const d = radius * (0.35 + Math.random() * 0.9);
+      const r = radius * (0.14 + Math.random() * 0.36);
       ctx.beginPath();
       ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, r, 0, Math.PI * 2);
       ctx.fill();
@@ -112,8 +428,8 @@ class SafehouseMap {
     const ctx = this.decalCtx;
     ctx.save();
     const grad = ctx.createRadialGradient(x, y, 4, x, y, radius);
-    grad.addColorStop(0, 'rgba(12, 12, 14, 0.72)');
-    grad.addColorStop(0.55, 'rgba(28, 20, 16, 0.42)');
+    grad.addColorStop(0, 'rgba(8, 8, 10, 0.82)');
+    grad.addColorStop(0.45, 'rgba(26, 18, 14, 0.52)');
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -150,20 +466,14 @@ class SafehouseMap {
     for (const e of this.entries) {
       e.maxPlanks = newMax;
       e.hpPerPlank = newHp;
-      if (e.planks < newMax) {
-        e.planks = Math.min(newMax, e.planks + 1);
-      }
+      if (e.planks < newMax) e.planks = Math.min(newMax, e.planks + 1);
       e.currentPlankHp = newHp;
     }
   }
 
   isInsideHouse(x, y) {
-    return (
-      x > this.house.x + 18 &&
-      x < this.house.x + this.house.w - 18 &&
-      y > this.house.y + 18 &&
-      y < this.house.y + this.house.h - 18
-    );
+    return x > this.house.x + 18 && x < this.house.x + this.house.w - 18 &&
+           y > this.house.y + 18 && y < this.house.y + this.house.h - 18;
   }
 
   _bakeStaticGrid() {
@@ -173,10 +483,8 @@ class SafehouseMap {
     const obstacles = [...this.walls, ...this.furniture];
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
-        const rx = c * ts + pad;
-        const ry = r * ts + pad;
-        const rw = ts - pad * 2;
-        const rh = ts - pad * 2;
+        const rx = c * ts + pad, ry = r * ts + pad;
+        const rw = ts - pad * 2, rh = ts - pad * 2;
         for (const o of obstacles) {
           if (rx < o.x + o.w && rx + rw > o.x && ry < o.y + o.h && ry + rh > o.y) {
             this.staticBlocked[r * this.cols + c] = 1;
@@ -187,22 +495,15 @@ class SafehouseMap {
     }
   }
 
-  // Weighted multi-source Dijkstra flow field toward all standing players (supports solo + 2-4p co-op!)
+  // Weighted multi-source Dijkstra flow field toward all standing players
   updateFlowField(targetsOrX, targetY) {
-    const targets = Array.isArray(targetsOrX)
-      ? targetsOrX
-      : [{ x: targetsOrX, y: targetY }];
+    const targets = Array.isArray(targetsOrX) ? targetsOrX : [{ x: targetsOrX, y: targetY }];
     if (targets.length === 0) return;
 
-    const cols = this.cols;
-    const rows = this.rows;
-    const ts = this.tileSize;
-    const total = cols * rows;
+    const cols = this.cols, rows = this.rows, ts = this.tileSize, total = cols * rows;
     const dist = this.distGrid;
     dist.fill(1e9);
 
-    // Mark entry cell costs (barricaded entries have higher cost so zombies prefer open ones nearby,
-    // while still breaking the closest barricade if open ones are far away)
     const cellCost = new Float32Array(total);
     cellCost.fill(1);
     for (const e of this.entries) {
@@ -212,16 +513,11 @@ class SafehouseMap {
       const r2 = Math.min(rows - 1, Math.floor((e.y + e.h - 1) / ts));
       const cost = e.planks > 0 ? 7 + e.planks * 2.2 : 1.1;
       for (let r = r1; r <= r2; r++) {
-        for (let c = c1; c <= c2; c++) {
-          cellCost[r * cols + c] = cost;
-        }
+        for (let c = c1; c <= c2; c++) cellCost[r * cols + c] = cost;
       }
     }
 
-    // Simple binary min-heap for fast multi-source Dijkstra (~0.15ms on 42x29 grid)
-    const heapIdx = [];
-    const heapDist = [];
-
+    const heapIdx = [], heapDist = [];
     for (const tgt of targets) {
       const tc = Math.max(0, Math.min(cols - 1, Math.floor(tgt.x / ts)));
       const tr = Math.max(0, Math.min(rows - 1, Math.floor(tgt.y / ts)));
@@ -234,8 +530,7 @@ class SafehouseMap {
     }
 
     const push = (idx, d) => {
-      heapIdx.push(idx);
-      heapDist.push(d);
+      heapIdx.push(idx); heapDist.push(d);
       let i = heapIdx.length - 1;
       while (i > 0) {
         const p = (i - 1) >> 1;
@@ -247,19 +542,13 @@ class SafehouseMap {
     };
 
     const pop = () => {
-      const topIdx = heapIdx[0];
-      const topD = heapDist[0];
-      const lastIdx = heapIdx.pop();
-      const lastD = heapDist.pop();
+      const topIdx = heapIdx[0], topD = heapDist[0];
+      const lastIdx = heapIdx.pop(), lastD = heapDist.pop();
       if (heapIdx.length > 0) {
-        heapIdx[0] = lastIdx;
-        heapDist[0] = lastD;
-        let i = 0;
-        const len = heapIdx.length;
+        heapIdx[0] = lastIdx; heapDist[0] = lastD;
+        let i = 0; const len = heapIdx.length;
         while (true) {
-          let l = i * 2 + 1;
-          let r = l + 1;
-          let s = i;
+          let l = i * 2 + 1, r = l + 1, s = i;
           if (l < len && heapDist[l] < heapDist[s]) s = l;
           if (r < len && heapDist[r] < heapDist[s]) s = r;
           if (s === i) break;
@@ -279,59 +568,37 @@ class SafehouseMap {
     while (heapIdx.length > 0) {
       const [u, d] = pop();
       if (d > dist[u]) continue;
-      const uc = u % cols;
-      const ur = (u - uc) / cols;
-
+      const uc = u % cols, ur = (u - uc) / cols;
       for (let k = 0; k < 8; k++) {
-        const dc = dirs[k][0];
-        const dr = dirs[k][1];
-        const nc = uc + dc;
-        const nr = ur + dr;
+        const dc = dirs[k][0], dr = dirs[k][1];
+        const nc = uc + dc, nr = ur + dr;
         if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
         const v = nr * cols + nc;
         if (this.staticBlocked[v]) continue;
-        // Prevent corner cutting diagonally through solid wall tiles
-        if (k >= 4) {
-          if (this.staticBlocked[ur * cols + nc] || this.staticBlocked[nr * cols + uc]) continue;
-        }
+        if (k >= 4 && (this.staticBlocked[ur * cols + nc] || this.staticBlocked[nr * cols + uc])) continue;
         const nd = d + dirs[k][2] * cellCost[v];
-        if (nd < dist[v]) {
-          dist[v] = nd;
-          push(v, nd);
-        }
+        if (nd < dist[v]) { dist[v] = nd; push(v, nd); }
       }
     }
 
-    // Build smooth gradient vectors
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const idx = r * cols + c;
         if (this.staticBlocked[idx] || dist[idx] >= 1e8) {
-          this.flowX[idx] = 0;
-          this.flowY[idx] = 0;
-          continue;
+          this.flowX[idx] = 0; this.flowY[idx] = 0; continue;
         }
-        let bestD = dist[idx];
-        let vx = 0;
-        let vy = 0;
+        let bestD = dist[idx], vx = 0, vy = 0;
         for (let k = 0; k < 8; k++) {
-          const dc = dirs[k][0];
-          const dr = dirs[k][1];
-          const nc = c + dc;
-          const nr = r + dr;
+          const dc = dirs[k][0], dr = dirs[k][1];
+          const nc = c + dc, nr = r + dr;
           if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
           const v = nr * cols + nc;
           if (this.staticBlocked[v]) continue;
           if (k >= 4 && (this.staticBlocked[r * cols + nc] || this.staticBlocked[nr * cols + c])) continue;
-          if (dist[v] < bestD) {
-            bestD = dist[v];
-            vx = dc;
-            vy = dr;
-          }
+          if (dist[v] < bestD) { bestD = dist[v]; vx = dc; vy = dr; }
         }
         const len = Math.hypot(vx, vy) || 1;
-        this.flowX[idx] = vx / len;
-        this.flowY[idx] = vy / len;
+        this.flowX[idx] = vx / len; this.flowY[idx] = vy / len;
       }
     }
   }
@@ -343,23 +610,16 @@ class SafehouseMap {
     return { x: this.flowX[idx], y: this.flowY[idx] };
   }
 
-  // Resolve circle collision against solid walls, furniture, and barricades/windows
   resolveCircleCollision(entity, isPlayer) {
     const obstacles = [...this.walls, ...this.furniture];
     for (const e of this.entries) {
-      // Barricaded entries block everyone; windows always block player (player stays sheltered / uses doors)
-      if (e.planks > 0 || (isPlayer && e.type === 'window')) {
-        obstacles.push(e);
-      }
+      if (e.planks > 0 || (isPlayer && e.type === 'window')) obstacles.push(e);
     }
-
     for (const rect of obstacles) {
       const closestX = Math.max(rect.x, Math.min(entity.x, rect.x + rect.w));
       const closestY = Math.max(rect.y, Math.min(entity.y, rect.y + rect.h));
-      const dx = entity.x - closestX;
-      const dy = entity.y - closestY;
-      const distSq = dx * dx + dy * dy;
-      const r = entity.radius;
+      const dx = entity.x - closestX, dy = entity.y - closestY;
+      const distSq = dx * dx + dy * dy, r = entity.radius;
       if (distSq < r * r) {
         const dist = Math.sqrt(distSq);
         if (dist > 0.0001) {
@@ -367,11 +627,8 @@ class SafehouseMap {
           entity.x += (dx / dist) * overlap;
           entity.y += (dy / dist) * overlap;
         } else {
-          // Center inside rect — push out along shallowest axis
-          const dl = Math.abs(entity.x - rect.x);
-          const dr = Math.abs(rect.x + rect.w - entity.x);
-          const dt = Math.abs(entity.y - rect.y);
-          const db = Math.abs(rect.y + rect.h - entity.y);
+          const dl = Math.abs(entity.x - rect.x), dr = Math.abs(rect.x + rect.w - entity.x);
+          const dt = Math.abs(entity.y - rect.y), db = Math.abs(rect.y + rect.h - entity.y);
           const m = Math.min(dl, dr, dt, db);
           if (m === dl) entity.x = rect.x - r;
           else if (m === dr) entity.x = rect.x + rect.w + r;
@@ -380,302 +637,354 @@ class SafehouseMap {
         }
       }
     }
-
-    // Clamp to world boundaries
     entity.x = Math.max(entity.radius + 10, Math.min(this.width - entity.radius - 10, entity.x));
     entity.y = Math.max(entity.radius + 10, Math.min(this.height - entity.radius - 10, entity.y));
   }
 
-  // Check if a point/bullet hits a solid wall (bullets fly over low furniture & through windows!)
   bulletHitsWall(x, y) {
     for (const w of this.walls) {
-      if (x >= w.x && x <= w.x + w.w && y >= w.y && y <= w.y + w.h) {
-        return true;
-      }
+      if (x >= w.x && x <= w.x + w.w && y >= w.y && y <= w.y + w.h) return true;
     }
     return false;
   }
 
-  // Line-of-sight check for turrets (blocked only by solid walls)
   hasLineOfSight(x1, y1, x2, y2) {
     const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 14);
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
-      if (this.bulletHitsWall(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) {
-        return false;
-      }
+      if (this.bulletHitsWall(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) return false;
     }
     return true;
   }
 
-  // Render the yard, house floors, furniture, decals, walls, and barricades
+  // Render pre-baked map + decals + detailed furniture + barricades + beveled walls
   draw(ctx, time, nearEntryId) {
-    // 1. Exterior Yard (dark grassy night lawn)
-    ctx.fillStyle = '#141e18';
-    ctx.fillRect(0, 0, this.width, this.height);
+    // 1. Pre-baked high-detail terrain, wood grain, tiles, rugs, AO shadows
+    ctx.drawImage(this.staticCanvas, 0, 0);
 
-    // Subtle yard grass texture patches
-    ctx.fillStyle = '#18241c';
-    for (let x = 20; x < this.width; x += 80) {
-      for (let y = 20; y < this.height; y += 80) {
-        if ((x + y) % 160 === 0) {
-          ctx.fillRect(x, y, 42, 42);
-        }
-      }
+    // Subtle animated rain ripples on exterior puddles
+    ctx.save();
+    ctx.strokeStyle = 'rgba(180, 220, 255, 0.25)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < this.puddles.length; i++) {
+      const p = this.puddles[i];
+      const phase = (time * 1.1 + i * 0.37) % 1;
+      ctx.globalAlpha = (1 - phase) * 0.45;
+      ctx.beginPath();
+      ctx.ellipse(p.x + Math.sin(i * 3) * 14, p.y + Math.cos(i * 5) * 6, 4 + phase * 18, 2 + phase * 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
     }
+    ctx.restore();
 
-    // Gravel driveway / paths leading to doors
-    ctx.fillStyle = '#24272c';
-    ctx.fillRect(955, 920, 90, 240); // South front path
-    ctx.fillRect(1320, 520, 360, 80); // East back path
-    ctx.fillStyle = '#2c3036';
-    for (let i = 0; i < 6; i++) {
-      ctx.fillRect(965, 938 + i * 36, 70, 20);
-    }
-
-    // Perimeter wooden fence visual
-    ctx.strokeStyle = '#3b2c20';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(18, 18, this.width - 36, this.height - 36);
-
-    // 2. House Interior Floors
-    const h = this.house;
-
-    // Living Room (NW: 380..800, 260..660) — warm oak floorboards
-    this._drawWoodFloor(ctx, 380, 260, 420, 400, '#4a3525', '#3c2a1d', 22);
-
-    // Decorative living room rug
-    ctx.fillStyle = '#5c2626';
-    ctx.fillRect(460, 455, 250, 140);
-    ctx.strokeStyle = '#8b453a';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(468, 463, 234, 124);
-
-    // Bedroom (SW: 380..800, 660..900) — darker walnut wood
-    this._drawWoodFloor(ctx, 380, 660, 420, 240, '#3e2d22', '#31231a', 20);
-
-    // Kitchen (NE: 818..1300, 260..540) — checkered tile floor
-    this._drawTileFloor(ctx, 818, 260, 482, 290, 32, '#3d444d', '#313740');
-
-    // Hallway / Entry (SE: 818..1300, 550..900) — warm pine wood
-    this._drawWoodFloor(ctx, 818, 550, 482, 350, '#4f3b2a', '#413021', 22);
-
-    // Welcome mat inside front door
-    ctx.fillStyle = '#6b4c35';
-    ctx.fillRect(968, 868, 64, 24);
-    ctx.strokeStyle = '#9a7456';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(971, 871, 58, 18);
-
-    // 3. Persistent blood & scorch decals on top of floor
+    // 2. Persistent blood splatters & scorch craters
     ctx.drawImage(this.decalCanvas, 0, 0);
 
-    // 4. Furniture (low cover)
-    for (const f of this.furniture) {
-      this._drawFurniture(ctx, f, time);
-    }
+    // 3. Detailed Furniture
+    for (const f of this.furniture) this._drawFurniture(ctx, f, time);
 
-    // 5. Entry points (Windows, Doors & Wooden Plank Barricades)
-    for (const e of this.entries) {
-      this._drawEntry(ctx, e, time, e.id === nearEntryId);
-    }
+    // 4. Windows, Doors & Nailed Barricades
+    for (const e of this.entries) this._drawEntry(ctx, e, time, e.id === nearEntryId);
 
-    // 6. Solid Walls (with crisp bevel + drop shadow)
+    // 5. 3D-Beveled Brick/Plaster Walls
     for (const w of this.walls) {
-      // Soft shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-      ctx.fillRect(w.x + 4, w.y + 5, w.w, w.h);
+      // Soft directional shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+      ctx.fillRect(w.x + 5, w.y + 6, w.w, w.h);
 
-      // Base wall color
-      ctx.fillStyle = w.exterior ? '#2b303a' : '#4a433d';
+      // Wall cap gradient
+      const wg = ctx.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
+      if (w.exterior) {
+        wg.addColorStop(0, '#3a4250');
+        wg.addColorStop(1, '#232832');
+      } else {
+        wg.addColorStop(0, '#5e554c');
+        wg.addColorStop(1, '#3e3731');
+      }
+      ctx.fillStyle = wg;
       ctx.fillRect(w.x, w.y, w.w, w.h);
 
-      // Top highlight edge
-      ctx.strokeStyle = w.exterior ? '#475060' : '#6b6158';
-      ctx.lineWidth = 2;
+      // Brick / panel joints along wall length
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.lineWidth = 1;
+      if (w.w > w.h) {
+        for (let bx = w.x + 28; bx < w.x + w.w - 8; bx += 28) {
+          ctx.beginPath(); ctx.moveTo(bx, w.y + 2); ctx.lineTo(bx, w.y + w.h - 2); ctx.stroke();
+        }
+      } else {
+        for (let by = w.y + 28; by < w.y + w.h - 8; by += 28) {
+          ctx.beginPath(); ctx.moveTo(w.x + 2, by); ctx.lineTo(w.x + w.w - 2, by); ctx.stroke();
+        }
+      }
+
+      // Crisp top highlight bevel
+      ctx.strokeStyle = w.exterior ? 'rgba(148, 163, 184, 0.42)' : 'rgba(180, 165, 148, 0.4)';
+      ctx.lineWidth = 1.5;
       ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
     }
 
-    // 7. Yard trees / dark foliage silhouettes
+    // House corner concrete pillars
+    const corners = [[358, 238], [1298, 238], [358, 898], [1298, 898]];
+    for (const [cx, cy] of corners) {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(cx, cy, 24, 24);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx + 1, cy + 1, 22, 22);
+    }
+
+    // Exterior Porch Lantern Fixtures
+    for (const [lx, ly] of [[1000, 922], [1322, 560]]) {
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Draw swaying tree canopies OVER entities for immersive depth!
+  drawCanopies(ctx, time) {
     for (const t of this.trees) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-      ctx.beginPath();
-      ctx.arc(t.x + 8, t.y + 10, t.r, 0, Math.PI * 2);
-      ctx.fill();
+      const swayX = Math.sin(time * 1.4 + t.seed) * 3.5;
+      const swayY = Math.cos(time * 1.1 + t.seed) * 2.2;
+      const tx = t.x + swayX, ty = t.y + swayY;
 
-      ctx.fillStyle = '#15291e';
-      ctx.beginPath();
-      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
-      ctx.fill();
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath(); ctx.arc(t.x + 10, t.y + 12, t.r * 1.02, 0, Math.PI * 2); ctx.fill();
 
-      ctx.fillStyle = '#1c3828';
-      ctx.beginPath();
-      ctx.arc(t.x - t.r * 0.2, t.y - t.r * 0.2, t.r * 0.65, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
+      // Multi-lobe dark foliage clusters
+      ctx.fillStyle = '#112419';
+      ctx.beginPath(); ctx.arc(tx, ty, t.r, 0, Math.PI * 2); ctx.fill();
 
-  _drawWoodFloor(ctx, x, y, w, h, base, seam, plankH) {
-    ctx.fillStyle = base;
-    ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = seam;
-    ctx.lineWidth = 1;
-    for (let py = y; py < y + h; py += plankH) {
-      ctx.beginPath();
-      ctx.moveTo(x, py);
-      ctx.lineTo(x + w, py);
-      ctx.stroke();
-      const offset = ((py / plankH) % 2) * 55;
-      for (let px = x + offset; px < x + w; px += 110) {
+      ctx.fillStyle = '#183324';
+      for (let i = 0; i < 5; i++) {
+        const a = t.seed + i * 1.25;
         ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px, Math.min(py + plankH, y + h));
-        ctx.stroke();
+        ctx.arc(tx + Math.cos(a) * t.r * 0.42, ty + Math.sin(a) * t.r * 0.42, t.r * 0.52, 0, Math.PI * 2);
+        ctx.fill();
       }
-    }
-  }
 
-  _drawTileFloor(ctx, x, y, w, h, size, c1, c2) {
-    for (let py = y, r = 0; py < y + h; py += size, r++) {
-      for (let px = x, c = 0; px < x + w; px += size, c++) {
-        ctx.fillStyle = (r + c) % 2 === 0 ? c1 : c2;
-        ctx.fillRect(px, py, Math.min(size, x + w - px), Math.min(size, y + h - py));
-      }
+      // Moonlight top leaf highlight
+      ctx.fillStyle = '#244a35';
+      ctx.beginPath();
+      ctx.arc(tx - t.r * 0.22, ty - t.r * 0.24, t.r * 0.48, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
   _drawFurniture(ctx, f, time) {
     ctx.save();
-    // Shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-    ctx.fillRect(f.x + 5, f.y + 6, f.w, f.h);
+    // Soft contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+    ctx.fillRect(f.x + 6, f.y + 7, f.w, f.h);
 
     if (f.kind === 'sofa') {
-      ctx.fillStyle = '#5b362b';
+      // Plush leather couch with armrests & stitching
+      ctx.fillStyle = '#47281e';
       ctx.fillRect(f.x, f.y, f.w, f.h);
-      ctx.fillStyle = '#734536';
-      ctx.fillRect(f.x + 6, f.y + 6, f.w - 12, f.h - 14);
-      // Cushions
-      ctx.strokeStyle = '#3f231b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(f.x + f.w / 3, f.y + 6);
-      ctx.lineTo(f.x + f.w / 3, f.y + f.h - 8);
-      ctx.moveTo(f.x + (f.w * 2) / 3, f.y + 6);
-      ctx.lineTo(f.x + (f.w * 2) / 3, f.y + f.h - 8);
-      ctx.stroke();
+      // Backrest
+      ctx.fillStyle = '#5e3528';
+      ctx.fillRect(f.x + 4, f.y + 2, f.w - 8, 13);
+      // Armrests
+      ctx.fillStyle = '#683c2d';
+      ctx.fillRect(f.x, f.y + 2, 14, f.h - 4);
+      ctx.fillRect(f.x + f.w - 14, f.y + 2, 14, f.h - 4);
+      // 3 Seat cushions with highlight
+      const cw = (f.w - 32) / 3;
+      for (let i = 0; i < 3; i++) {
+        const cx = f.x + 16 + i * cw;
+        ctx.fillStyle = '#7c4838';
+        ctx.fillRect(cx + 1, f.y + 15, cw - 2, f.h - 19);
+        ctx.fillStyle = 'rgba(255, 220, 190, 0.08)';
+        ctx.fillRect(cx + 3, f.y + 17, cw - 6, 6);
+      }
     } else if (f.kind === 'table') {
-      ctx.fillStyle = '#6b472a';
+      // Oak coffee table with magazine & mug
+      ctx.fillStyle = '#5c3c22';
       ctx.fillRect(f.x, f.y, f.w, f.h);
-      ctx.strokeStyle = '#8d623e';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(f.x + 2, f.y + 2, f.w - 4, f.h - 4);
-    } else if (f.kind === 'counter') {
+      ctx.fillStyle = '#785030';
+      ctx.fillRect(f.x + 3, f.y + 3, f.w - 6, f.h - 6);
+      ctx.strokeStyle = '#9a6b43';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(f.x + 3, f.y + 3, f.w - 6, f.h - 6);
+      // Newspaper & coffee mug detail
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(f.x + 10, f.y + 10, 20, 14);
       ctx.fillStyle = '#64748b';
+      ctx.fillRect(f.x + 12, f.y + 13, 14, 2);
+      ctx.fillRect(f.x + 12, f.y + 17, 10, 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath(); ctx.arc(f.x + 48, f.y + 22, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3f2314';
+      ctx.beginPath(); ctx.arc(f.x + 48, f.y + 22, 3, 0, Math.PI * 2); ctx.fill();
+    } else if (f.kind === 'counter') {
+      // Marble/Granite Kitchen Island with Sink + 4-Burner Stovetop!
+      ctx.fillStyle = '#475569';
       ctx.fillRect(f.x, f.y, f.w, f.h);
       ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(f.x + 4, f.y + 4, f.w - 8, f.h - 8);
-      // Sink detail
+      ctx.fillRect(f.x + 3, f.y + 3, f.w - 6, f.h - 6);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(f.x + 4, f.y + 4, f.w - 8, 6);
+      // Stainless steel sink + faucet
       ctx.fillStyle = '#334155';
-      ctx.fillRect(f.x + 18, f.y + 12, 34, 26);
+      ctx.fillRect(f.x + 14, f.y + 10, 38, 30);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(f.x + 14, f.y + 10, 38, 30);
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath(); ctx.arc(f.x + 33, f.y + 25, 3, 0, Math.PI * 2); ctx.fill();
+      // Stovetop panel + 4 burners
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(f.x + 88, f.y + 8, 56, 36);
+      const burners = [[102, 18], [128, 18], [102, 34], [128, 34]];
+      for (const [bx, by] of burners) {
+        ctx.strokeStyle = '#64748b'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(f.x + bx, f.y + by, 6, 0, Math.PI * 2); ctx.stroke();
+      }
     } else if (f.kind === 'bed') {
-      ctx.fillStyle = '#473325';
+      // Wooden bedframe + quilted blanket + 2 plump pillows
+      ctx.fillStyle = '#4a3222';
       ctx.fillRect(f.x, f.y, f.w, f.h);
-      // Blanket
-      ctx.fillStyle = '#2d4a63';
-      ctx.fillRect(f.x + 28, f.y + 5, f.w - 33, f.h - 10);
-      // Pillows
+      // Mattress sheet
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillRect(f.x + 6, f.y + 8, 18, 26);
-      ctx.fillRect(f.x + 6, f.y + f.h - 34, 18, 26);
+      ctx.fillRect(f.x + 5, f.y + 5, f.w - 10, f.h - 10);
+      // Folded quilted blanket
+      ctx.fillStyle = '#254a66';
+      ctx.fillRect(f.x + 34, f.y + 5, f.w - 39, f.h - 10);
+      ctx.fillStyle = '#336285';
+      ctx.fillRect(f.x + 34, f.y + 5, 10, f.h - 10);
+      ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 1;
+      for (let qx = f.x + 48; qx < f.x + f.w - 8; qx += 14) {
+        ctx.beginPath(); ctx.moveTo(qx, f.y + 6); ctx.lineTo(qx, f.y + f.h - 6); ctx.stroke();
+      }
+      // Pillows
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(f.x + 8, f.y + 9, 20, 26);
+      ctx.fillRect(f.x + 8, f.y + f.h - 35, 20, 26);
+      ctx.strokeStyle = '#94a3b8'; ctx.strokeRect(f.x + 8, f.y + 9, 20, 26);
+      ctx.strokeRect(f.x + 8, f.y + f.h - 35, 20, 26);
     } else if (f.kind === 'workbench') {
-      // Glowing interactive workbench
-      const pulse = 0.25 + Math.sin(time * 4) * 0.12;
-      ctx.strokeStyle = `rgba(245, 158, 11, ${pulse + 0.35})`;
-      ctx.lineWidth = 3;
+      const pulse = 0.25 + Math.sin(time * 4) * 0.14;
+      ctx.strokeStyle = `rgba(245, 158, 11, ${pulse + 0.4})`;
+      ctx.lineWidth = 2.5;
       ctx.strokeRect(f.x - 4, f.y - 4, f.w + 8, f.h + 8);
 
-      ctx.fillStyle = '#5c3b1e';
+      // Heavy timber crafting bench + blueprint + ammo box
+      ctx.fillStyle = '#4e3118';
       ctx.fillRect(f.x, f.y, f.w, f.h);
-      ctx.fillStyle = '#7c512a';
+      ctx.fillStyle = '#704925';
       ctx.fillRect(f.x + 4, f.y + 4, f.w - 8, f.h - 8);
-      // Tool silhouette & label
+      // Blueprint sheet
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(f.x + 10, f.y + 8, 32, 22);
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1;
+      ctx.strokeRect(f.x + 13, f.y + 11, 26, 16);
+      // Olive ammo crate
+      ctx.fillStyle = '#3f6212';
+      ctx.fillRect(f.x + f.w - 30, f.y + 10, 20, 26);
       ctx.fillStyle = '#fde68a';
       ctx.font = 'bold 11px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('🔧 TEZGAH [B]', f.x + f.w / 2, f.y + f.h / 2 + 4);
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.strokeText('🔧 TEZGAH [B]', f.x + f.w / 2, f.y + f.h / 2 + 5);
+      ctx.fillText('🔧 TEZGAH [B]', f.x + f.w / 2, f.y + f.h / 2 + 5);
     } else if (f.kind === 'generator') {
       const ready = this.generatorCd <= 0;
-      const pulse = ready ? (0.35 + Math.sin(time * 6) * 0.25) : 0.15;
-      ctx.strokeStyle = ready ? `rgba(56, 189, 248, ${pulse + 0.4})` : 'rgba(148, 163, 184, 0.35)';
-      ctx.lineWidth = 3;
+      const pulse = ready ? (0.35 + Math.sin(time * 6) * 0.25) : 0.12;
+      ctx.strokeStyle = ready ? `rgba(56, 189, 248, ${pulse + 0.45})` : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 2.5;
       ctx.strokeRect(f.x - 4, f.y - 4, f.w + 8, f.h + 8);
 
+      // Industrial housing + hazard yellow top trim
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(f.x, f.y, f.w, f.h);
-      ctx.fillStyle = ready ? '#0369a1' : '#334155';
-      ctx.fillRect(f.x + 4, f.y + 4, f.w - 8, f.h - 8);
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(f.x + 2, f.y + 2, f.w - 4, 4);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(f.x + 6, f.y + 8, f.w - 12, f.h - 14);
 
-      // Cooldown progress bar inside generator
+      // Glowing copper/cyan Tesla coils
+      for (let i = 0; i < 3; i++) {
+        const cx = f.x + 16 + i * 20;
+        ctx.fillStyle = ready ? '#38bdf8' : '#475569';
+        ctx.beginPath(); ctx.arc(cx, f.y + 21, 5.5, 0, Math.PI * 2); ctx.fill();
+        if (ready) {
+          ctx.fillStyle = '#e0f2fe';
+          ctx.beginPath(); ctx.arc(cx, f.y + 21, 2.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
       if (!ready) {
         const pct = Math.max(0, 1 - this.generatorCd / this.generatorMaxCd);
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(f.x + 6, f.y + f.h - 9, (f.w - 12) * pct, 4);
+        ctx.fillRect(f.x + 6, f.y + f.h - 7, (f.w - 12) * pct, 3.5);
       }
 
       ctx.fillStyle = ready ? '#e0f2fe' : '#94a3b8';
       ctx.font = 'bold 10px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(ready ? '⚡ ŞOK [E]' : `⚡ ${Math.ceil(this.generatorCd)}s`, f.x + f.w / 2, f.y + f.h / 2 + 2);
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      const lbl = ready ? '⚡ ŞOK [E]' : `⚡ ${Math.ceil(this.generatorCd)}s`;
+      ctx.strokeText(lbl, f.x + f.w / 2, f.y - 8);
+      ctx.fillText(lbl, f.x + f.w / 2, f.y - 8);
     }
     ctx.restore();
   }
 
   _drawEntry(ctx, e, time, highlighted) {
     ctx.save();
-    // Window sill or Door threshold
     if (e.type === 'window') {
-      ctx.fillStyle = '#1e293b';
+      // Recessed window frame + faint glass pane reflection
+      ctx.fillStyle = '#141e2b';
       ctx.fillRect(e.x, e.y, e.w, e.h);
-      ctx.strokeStyle = '#60a5fa';
-      ctx.globalAlpha = 0.35;
+      ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 2;
-      ctx.strokeRect(e.x + 2, e.y + 2, e.w - 4, e.h - 4);
-      ctx.globalAlpha = 1;
+      ctx.strokeRect(e.x + 1, e.y + 1, e.w - 2, e.h - 2);
+      if (e.planks > 0) {
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.16)';
+        ctx.fillRect(e.x + 3, e.y + 3, e.w - 6, e.h - 6);
+      }
     } else {
-      ctx.fillStyle = '#332419';
+      // Door threshold
+      ctx.fillStyle = '#2d1e14';
       ctx.fillRect(e.x, e.y, e.w, e.h);
+      ctx.strokeStyle = '#5c4028';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(e.x + 1, e.y + 1, e.w - 2, e.h - 2);
     }
 
-    // Wooden barricade planks
+    // Nailed Wooden Barricade Planks with bolt heads
     if (e.planks > 0) {
       const count = e.planks;
       for (let i = 0; i < count; i++) {
         const isTopPlank = i === count - 1;
         const dmgRatio = isTopPlank ? e.currentPlankHp / e.hpPerPlank : 1;
-        ctx.fillStyle = dmgRatio < 0.5 ? '#7c4a21' : '#9c6330';
-        ctx.strokeStyle = '#472a12';
+        ctx.fillStyle = dmgRatio < 0.5 ? '#7c471e' : (i % 2 === 0 ? '#a86b34' : '#945c2a');
+        ctx.strokeStyle = '#3d220d';
         ctx.lineWidth = 1.4;
 
         if (e.orientation === 'h') {
           const py = e.y + 2 + ((i % 3) * 5.5);
-          ctx.fillRect(e.x - 4, py, e.w + 8, 5);
-          ctx.strokeRect(e.x - 4, py, e.w + 8, 5);
+          ctx.fillRect(e.x - 5, py, e.w + 10, 5.2);
+          ctx.strokeRect(e.x - 5, py, e.w + 10, 5.2);
+          // Nail heads
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(e.x - 2, py + 1.5, 2, 2);
+          ctx.fillRect(e.x + e.w, py + 1.5, 2, 2);
         } else {
           const px = e.x + 2 + ((i % 3) * 5.5);
-          ctx.fillRect(px, e.y - 4, 5, e.h + 8);
-          ctx.strokeRect(px, e.y - 4, 5, e.h + 8);
+          ctx.fillRect(px, e.y - 5, 5.2, e.h + 10);
+          ctx.strokeRect(px, e.y - 5, 5.2, e.h + 10);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(px + 1.5, e.y - 2, 2, 2);
+          ctx.fillRect(px + 1.5, e.y + e.h, 2, 2);
         }
       }
     }
 
-    // Attack warning flash
     if (e.attackFlash > 0) {
       ctx.fillStyle = `rgba(239, 68, 68, ${Math.min(0.75, e.attackFlash)})`;
       ctx.fillRect(e.x - 5, e.y - 5, e.w + 10, e.h + 10);
     }
 
-    // Repair highlight ring when player is near and damaged
     if (highlighted && e.planks < e.maxPlanks) {
       const alpha = 0.55 + Math.sin(time * 8) * 0.25;
       ctx.strokeStyle = `rgba(251, 191, 36, ${alpha})`;
@@ -683,7 +992,7 @@ class SafehouseMap {
       ctx.strokeRect(e.x - 7, e.y - 7, e.w + 14, e.h + 14);
     }
 
-    // Mini plank pip indicator next to entry
+    // Mini plank status pips
     const pipW = 7;
     const totalW = e.maxPlanks * (pipW + 2);
     const startX = e.cx - totalW / 2;
@@ -694,7 +1003,6 @@ class SafehouseMap {
       ctx.fillStyle = i < e.planks ? '#f59e0b' : 'rgba(239, 68, 68, 0.35)';
       ctx.fillRect(startX + pipXOffset + i * (pipW + 2), pipY, pipW, 4);
     }
-
     ctx.restore();
   }
 }
