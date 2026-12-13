@@ -140,13 +140,22 @@
         <div id="chat-hint" class="chat-hint">Sohbet için [Y] tuşuna bas</div>
       </div>
 
-      <!-- Bottom Left: Utilities (Melee, Grenade, Molotov, Mine, Turret) -->
+      <!-- Achievement Toasts -->
+      <div id="toast-container" class="toast-container"></div>
+
+      <!-- Bottom Left: Utilities (Melee, Ability [C], Grenade, Molotov, Mine, Turret) -->
       <div class="hud-panel hud-bottom-left">
         <div class="util-slot" id="slot-melee" title="Yakın Dövüş / İtme (Sağ Tık veya V)">
           <span class="slot-key">SAĞ</span>
           <span class="slot-icon">🔪</span>
           <span class="slot-name">Bıçak</span>
           <div class="slot-cd" id="cd-melee"></div>
+        </div>
+        <div class="util-slot ability-slot" id="slot-ability" title="Sınıf Aktif Yeteneği (C)">
+          <span class="slot-key">C</span>
+          <span class="slot-icon" id="ability-icon">⚡</span>
+          <span class="slot-name" id="ability-name">Yetenek</span>
+          <div class="slot-cd" id="cd-ability"></div>
         </div>
         <div class="util-slot" id="slot-grenade" title="El Bombası (G)">
           <span class="slot-key">G</span>
@@ -200,11 +209,14 @@
           <div class="ctrl-item"><kbd>Fare / Sol Tık</kbd><span>Nişan &amp; Ateş</span></div>
           <div class="ctrl-item"><kbd>Sağ Tık / V</kbd><span>Bıçak &amp; İtme</span></div>
           <div class="ctrl-item"><kbd>Space / Shift</kbd><span>Hızlı Kaçış (Dash)</span></div>
-          <div class="ctrl-item"><kbd>E</kbd><span>Barikat / Kaldır / Jeneratör</span></div>
-          <div class="ctrl-item"><kbd>1 - 6</kbd><span>Silahlar (Alev &amp; Tesla!)</span></div>
+          <div class="ctrl-item"><kbd>E</kbd><span>Barikat / Sandık / Kaldır / Jeneratör</span></div>
+          <div class="ctrl-item"><kbd>C</kbd> / <kbd>1 - 6</kbd><span>Sınıf Yeteneği / Silahlar</span></div>
           <div class="ctrl-item"><kbd>G</kbd> / <kbd>F</kbd> / <kbd>Q</kbd> / <kbd>T</kbd><span>Bomba / Molotof / Mayın / Taret</span></div>
           <div class="ctrl-item"><kbd>B</kbd> / <kbd>Y</kbd> / <kbd>X</kbd><span>Mağaza / Sohbet / Ping</span></div>
         </div>
+
+        <div class="class-picker-label">HAYATTA KALAN SINIFINI SEÇ</div>
+        <div id="start-class-picker" class="class-picker"></div>
 
         <div class="best-record" id="start-highscore">En Yüksek Skor: 0 (Dalga 0)</div>
 
@@ -230,6 +242,8 @@
           <label for="input-player-name">Takma Adın:</label>
           <input id="input-player-name" type="text" maxlength="14" placeholder="Oyuncu Adı" />
         </div>
+
+        <div id="lobby-class-picker" class="class-picker compact-picker"></div>
 
         <div id="lobby-status" class="lobby-status hidden"></div>
 

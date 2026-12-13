@@ -87,6 +87,21 @@ window.ZOMBIE_TYPES = {
     clothes: '#18181b',
     eye: '#ff2a2a',
     isBoss: true,
+  },
+  phantom: {
+    name: 'Gölge',
+    hp: 52,
+    speed: 126,
+    radius: 14,
+    damage: 15,
+    barricadeDmg: 14,
+    attackCd: 0.72,
+    scrap: 24,
+    score: 200,
+    skin: '#4c1d95',
+    clothes: '#1e1b4b',
+    eye: '#38bdf8',
+    stealth: true,
   }
 };
 
@@ -119,6 +134,8 @@ class Zombie {
     this.explodes = !!cfg.explodes;
     this.ranged = !!cfg.ranged;
     this.isBoss = !!cfg.isBoss;
+    this.stealth = !!cfg.stealth;
+    this.revealed = 0;
 
     // Status effects (Fire Burn & Tesla Shock Slow)
     this.burnTimer = 0;
@@ -154,6 +171,11 @@ class Zombie {
   draw(ctx, time) {
     ctx.save();
     ctx.translate(this.x, this.y);
+
+    if (this.stealth) {
+      const vis = (this.revealed > 0 || this.hitFlash > 0) ? 0.92 : (0.24 + Math.sin(time * 6 + this.wobbleSeed) * 0.1);
+      ctx.globalAlpha = vis;
+    }
 
     // Boss charge telegraph lane
     if (this.isBoss && this.chargeWindup > 0) {
@@ -315,6 +337,7 @@ class Zombie {
 
     // Glowing predator eyes with mini halo
     if (this.hitFlash <= 0) {
+      if (this.stealth) ctx.globalAlpha = Math.max(ctx.globalAlpha, 0.72);
       ctx.fillStyle = this.eye;
       ctx.beginPath();
       ctx.arc(r * 0.52, -r * 0.22, Math.max(2, r * 0.13), 0, Math.PI * 2);
@@ -661,9 +684,97 @@ class Pickup {
   }
 }
 
+class SupplyCrate {
+  constructor(id, x, y) {
+    this.id = id;
+    this.x = x;
+    this.y = y;
+    this.dropZ = 220;
+    this.life = 45;
+    this.radius = 18;
+    this.opened = false;
+  }
+
+  draw(ctx, time) {
+    if (this.opened) return;
+    ctx.save();
+
+    // Ground shadow shrinks/darkens as crate lands
+    const shadowScale = Math.max(0.45, 1 - this.dropZ / 320);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(this.x, this.y + 4, 20 * shadowScale, 13 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Landing target reticle while falling
+    if (this.dropZ > 0) {
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, 24 - (this.dropZ / 220) * 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    const drawY = this.y - this.dropZ * 0.65;
+
+    // Parachute canopy while descending
+    if (this.dropZ > 0) {
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(this.x - 14, drawY - 12); ctx.lineTo(this.x - 22, drawY - 46);
+      ctx.moveTo(this.x + 14, drawY - 12); ctx.lineTo(this.x + 22, drawY - 46);
+      ctx.stroke();
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(this.x, drawY - 46, 24, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.arc(this.x, drawY - 46, 12, Math.PI, 0);
+      ctx.fill();
+    } else {
+      // Landed pulsing amber beacon ring
+      const pulse = 0.45 + Math.sin(time * 5.5) * 0.25;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${pulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, 24 + Math.sin(time * 5.5) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Military Supply Crate Body
+    ctx.fillStyle = '#4d3b1f';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.fillRect(this.x - 16, drawY - 14, 32, 28);
+    ctx.strokeRect(this.x - 16, drawY - 14, 32, 28);
+
+    // Cross reinforcement straps + gold latch
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(this.x - 16, drawY - 3, 32, 6);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(this.x - 4, drawY - 5, 8, 10);
+
+    if (this.dropZ <= 0) {
+      ctx.font = '800 10.5px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+      ctx.strokeText('📦 [E] İKMAL', this.x, this.y - 22);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('📦 [E] İKMAL', this.x, this.y - 22);
+    }
+
+    ctx.restore();
+  }
+}
+
 window.Zombie = Zombie;
 window.AutoTurret = AutoTurret;
 window.Grenade = Grenade;
 window.Landmine = Landmine;
 window.HazardZone = HazardZone;
+window.SupplyCrate = SupplyCrate;
 window.Pickup = Pickup;

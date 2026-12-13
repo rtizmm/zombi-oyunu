@@ -9,8 +9,10 @@
 
   const Net = window.Net;
   const COLORS = window.PLAYER_COLORS;
-  const Z_TYPE_LIST = ['walker', 'runner', 'brute', 'exploder', 'spitter', 'boss'];
+  const Z_TYPE_LIST = ['walker', 'runner', 'brute', 'exploder', 'spitter', 'boss', 'phantom'];
   const PICKUP_LIST = ['medkit', 'ammo', 'scrap', 'doubleDmg', 'frenzy'];
+  const CLASS_ORDER = window.CLASS_ORDER || ['commando', 'engineer', 'medic', 'pyro'];
+  const CLASSES_DATA = window.CLASSES_DATA;
 
   // DOM References
   const dom = {
@@ -63,15 +65,22 @@
     molotovCount: document.getElementById('molotov-count'),
     mineCount: document.getElementById('mine-count'),
     turretCount: document.getElementById('turret-count'),
+    slotAbility: document.getElementById('slot-ability'),
+    abilityIcon: document.getElementById('ability-icon'),
+    abilityName: document.getElementById('ability-name'),
+    cdAbility: document.getElementById('cd-ability'),
     slotGrenade: document.getElementById('slot-grenade'),
     slotMolotov: document.getElementById('slot-molotov'),
     slotMine: document.getElementById('slot-mine'),
     slotTurret: document.getElementById('slot-turret'),
     cdMelee: document.getElementById('cd-melee'),
+    toastContainer: document.getElementById('toast-container'),
     // Screens
     startScreen: document.getElementById('start-screen'),
+    startClassPicker: document.getElementById('start-class-picker'),
     startHighscore: document.getElementById('start-highscore'),
     lobbyScreen: document.getElementById('lobby-screen'),
+    lobbyClassPicker: document.getElementById('lobby-class-picker'),
     inputPlayerName: document.getElementById('input-player-name'),
     inputRoomCode: document.getElementById('input-room-code'),
     lobbyStatus: document.getElementById('lobby-status'),
@@ -166,7 +175,12 @@
   let hazards = [];
   let turrets = [];
   let pickups = [];
+  let crates = [];
   let dynamicLights = [];
+  let nextCrateId = 1;
+  let crateDropTimer = 0;
+  let totalPlanksRepaired = 0;
+  let unlockedAchievements = new Set();
 
   // Client interpolation state
   let clientZombiesByUid = new Map();
@@ -228,7 +242,8 @@
     return spots[idx % spots.length];
   }
 
-  function createPlayer(id, name, colorIdx) {
+  function createPlayer(id, name, colorIdx, classId = 'commando') {
+    const cls = CLASSES_DATA[classId] || CLASSES_DATA.commando;
     const weaponState = {};
     for (const wid of window.WEAPON_ORDER) {
       const w = window.WEAPONS_DATA[wid];
@@ -243,11 +258,12 @@
       id,
       name: name || 'Oyuncu',
       colorIdx: colorIdx % COLORS.length,
+      classId: cls.id,
       x: sp.x, y: sp.y,
       tx: sp.x, ty: sp.y,
       radius: 15,
       angle: 0, tAngle: 0,
-      hp: 100, maxHp: 100,
+      hp: cls.hp, maxHp: cls.hp,
       invuln: 0,
       downed: false, dead: false,
       bleedTimer: 0, reviveProg: 0,
@@ -260,11 +276,13 @@
       reloading: false, reloadTimer: 0, reloadTotal: 1,
       muzzleFlash: 0,
       meleeCd: 0, meleeMaxCd: 0.55,
+      abilityCd: 0, abilityMaxCd: cls.abilityCd,
+      adrenalineTimer: 0,
       repairCd: 0,
-      grenades: 2,
-      molotovs: 1,
-      mines: 1,
-      turretKits: 0,
+      grenades: cls.startGrenades,
+      molotovs: cls.startMolotovs,
+      mines: cls.startMines,
+      turretKits: cls.startTurrets,
       scrap: 70,
       kills: 0, score: 0,
       combo: 0, comboTimer: 0, comboMaxTime: 3.6,
@@ -272,6 +290,65 @@
       walkCycle: 0,
       input: { w: false, a: false, s: false, d: false, e: false, down: false, angle: 0, wx: sp.x, wy: sp.y },
     };
+  }
+
+  // ===== ACHIEVEMENTS =====
+  function loadAchievements() {
+    try {
+      const arr = JSON.parse(localStorage.getItem('siginak_achievements') || '[]');
+      if (Array.isArray(arr)) unlockedAchievements = new Set(arr);
+    } catch (_) {}
+  }
+
+  function unlockAchievement(id, broadcast = true) {
+    if (unlockedAchievements.has(id)) return;
+    const def = (window.ACHIEVEMENTS_DATA || []).find(a => a.id === id);
+    if (!def) return;
+    unlockedAchievements.add(id);
+    try { localStorage.setItem('siginak_achievements', JSON.stringify(Array.from(unlockedAchievements))); } catch (_) {}
+    window.SFX.achievement();
+    if (dom.toastContainer) {
+      const toast = document.createElement('div');
+      toast.className = 'ach-toast';
+      toast.innerHTML = `
+        <div class="ach-icon">${def.icon}</div>
+        <div class="ach-body">
+          <div class="ach-kicker">BAŞARIM AÇILDI!</div>
+          <div class="ach-title">${escapeHtml(def.title)}</div>
+          <div class="ach-desc">${escapeHtml(def.desc)}</div>
+        </div>
+      `;
+      dom.toastContainer.appendChild(toast);
+      setTimeout(() => toast.remove(), 4200);
+    }
+    if (broadcast && Net.mode === 'host') {
+      queueFx({ k: 'ac', id });
+    }
+  }
+
+  // ===== CLASS PICKER UI =====
+  function renderClassPickers() {
+    const selected = Net.myClass || 'commando';
+    for (const container of [dom.startClassPicker, dom.lobbyClassPicker]) {
+      if (!container) continue;
+      container.innerHTML = '';
+      for (const cid of CLASS_ORDER) {
+        const cls = CLASSES_DATA[cid];
+        const card = document.createElement('div');
+        card.className = `class-card${selected === cid ? ' selected' : ''}`;
+        card.dataset.classId = cid;
+        card.innerHTML = `
+          <div class="cc-head"><span>${cls.icon}</span><span>${cls.name}</span></div>
+          <div class="cc-passive">${cls.passiveDesc}</div>
+          <div class="cc-ability">[C] ${cls.abilityName}: ${cls.abilityDesc}</div>
+        `;
+        card.addEventListener('click', () => {
+          Net.changeClass(cid);
+          renderClassPickers();
+        });
+        container.appendChild(card);
+      }
+    }
   }
 
   // FX Queue Helpers
@@ -415,17 +492,21 @@
     hazards = [];
     turrets = [];
     pickups = [];
+    crates = [];
     dynamicLights = [];
     fxQueue = [];
+    nextCrateId = 1;
+    crateDropTimer = 0;
+    totalPlanksRepaired = 0;
     clientZombiesByUid.clear();
     clientBullets = [];
     clientAcidBolts = [];
 
     if (Net.mode === 'host') {
-      players = Net.lobbyPlayers.map(lp => createPlayer(lp.id, lp.name, lp.colorIdx));
+      players = Net.lobbyPlayers.map(lp => createPlayer(lp.id, lp.name, lp.colorIdx, lp.classId || 'commando'));
       myPlayerId = 'host';
     } else {
-      players = [createPlayer('local', Net.myName, 0)];
+      players = [createPlayer('local', Net.myName, 0, Net.myClass || 'commando')];
       myPlayerId = 'local';
     }
 
@@ -482,11 +563,13 @@
       const r = Math.random();
       if (num >= 4 && r < Math.min(0.15, 0.06 + (num - 4) * 0.02)) {
         spawnQueue.push('brute');
-      } else if (num >= 3 && r < 0.24) {
+      } else if (num >= 4 && r < 0.27) {
+        spawnQueue.push('phantom');
+      } else if (num >= 3 && r < 0.36) {
         spawnQueue.push('spitter');
-      } else if (num >= 3 && r < 0.37) {
+      } else if (num >= 3 && r < 0.48) {
         spawnQueue.push('exploder');
-      } else if (num >= 2 && r < 0.58) {
+      } else if (num >= 2 && r < 0.64) {
         spawnQueue.push('runner');
       } else {
         spawnQueue.push('walker');
@@ -495,6 +578,11 @@
     if (num >= 4 && !spawnQueue.includes('brute')) {
       spawnQueue[Math.floor(spawnQueue.length / 2)] = 'brute';
     }
+
+    // Schedule Yard Supply Crate Drop on every even wave (Wave 2, 4, 6...)
+    crateDropTimer = (num >= 2 && num % 2 === 0) ? 4.0 : 0;
+
+    if (num >= 5) unlockAchievement('night_watch');
 
     // BLOOD MOON BOSS WAVE EVERY 5TH WAVE!
     if (num % 5 === 0) {
@@ -552,7 +640,8 @@
       addFloatText(p.x, p.y - 24, 'MERMİ YOK!', '#ef4444', 13);
       return;
     }
-    const speedMult = 1 + (p.upgrades.reload || 0) * 0.16;
+    const cls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
+    const speedMult = (1 + (p.upgrades.reload || 0) * 0.16) * (p.adrenalineTimer > 0 ? 1.4 : 1);
     p.reloading = true;
     p.reloadTotal = wDef.reloadTime / speedMult;
     p.reloadTimer = p.reloadTotal;
@@ -588,7 +677,8 @@
     }
 
     wSt.mag--;
-    const frenzyMult = p.frenzyTimer > 0 ? 0.62 : 1;
+    const cls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
+    const frenzyMult = (p.frenzyTimer > 0 || p.adrenalineTimer > 0) ? 0.6 : 1;
     p.fireCd = wDef.fireRate * frenzyMult;
     p.muzzleFlash = 0.065;
     if (p.id === myPlayerId) {
@@ -607,7 +697,7 @@
     if (wDef.shellColor) spawnShell(p.x + Math.cos(p.angle) * 8, p.y + Math.sin(p.angle) * 8, p.angle, wDef.shellColor);
     spawnDirectionalSparks(muzzleX, muzzleY, p.angle, 0.55, wDef.pellets > 1 ? 8 : 4, wDef.isTesla ? '#38bdf8' : (wDef.isFlame ? '#fb923c' : '#fde047'), 190);
 
-    const dmgMult = (1 + (p.upgrades.damage || 0) * 0.18) * (p.doubleDmgTimer > 0 ? 2 : 1);
+    const dmgMult = (1 + (p.upgrades.damage || 0) * 0.18) * (cls.dmgMult || 1) * (p.doubleDmgTimer > 0 ? 2 : 1);
 
     for (let i = 0; i < wDef.pellets; i++) {
       const spread = (Math.random() - 0.5) * wDef.spread;
@@ -752,11 +842,130 @@
     const ty = p.y + Math.sin(p.angle) * 26;
     if (map.bulletHitsWall(tx, ty)) { addFloatText(p.x, p.y - 24, 'BURAYA KURULAMAZ', '#fca5a5', 12); return; }
     p.turretKits--;
+    const cls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
     const tr = new window.AutoTurret(tx, ty);
     tr.ownerId = p.id;
+    if (cls.turretBonusAmmo) {
+      tr.maxAmmo += cls.turretBonusAmmo;
+      tr.ammo += cls.turretBonusAmmo;
+    }
     turrets.push(tr);
     playSfx('repair');
     addFloatText(tx, ty - 22, 'TARET KURULDU!', '#38bdf8', 13);
+  }
+
+  // Class Active Ability [C]
+  function useClassAbilityFor(p) {
+    if (!p || p.dead || p.downed || p.abilityCd > 0) return;
+    const cls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
+    p.abilityCd = p.abilityMaxCd;
+    playSfx('ability');
+
+    if (cls.id === 'commando') {
+      p.adrenalineTimer = 6.0;
+      spawnParticles(p.x, p.y, 18, '#fbbf24', 60, 210, 2.5, 5, 0.45);
+      addFloatText(p.x, p.y - 28, '⚡ ADRENALİN! (6sn)', '#fde047', 15);
+    } else if (cls.id === 'engineer') {
+      const damaged = [...map.entries]
+        .filter(e => e.planks < e.maxPlanks)
+        .sort((a, b) => a.planks - b.planks)
+        .slice(0, 2);
+      for (const e of damaged) {
+        e.planks = Math.min(e.maxPlanks, e.planks + 2);
+        e.currentPlankHp = e.hpPerPlank;
+        spawnParticles(e.cx, e.cy, 12, '#38bdf8', 50, 170, 2.5, 5, 0.45);
+        addFloatText(e.cx, e.cy - 18, '+2 KALAS!', '#38bdf8', 13);
+      }
+      for (const t of turrets) {
+        t.ammo = Math.min(t.maxAmmo + 25, t.ammo + 25);
+        addFloatText(t.x, t.y - 20, '+25 MERMİ', '#7dd3fc', 12);
+      }
+      if (damaged.length > 0) map.updateFlowField(players.filter(pl => !pl.dead && !pl.downed));
+      addFloatText(p.x, p.y - 28, '🛠️ ACİL TAKVİYE!', '#7dd3fc', 15);
+    } else if (cls.id === 'medic') {
+      const rad = 190;
+      shockwaves.push({ x: p.x, y: p.y, radius: 12, maxRadius: rad, color: '#10b981', life: 0.42, maxLife: 0.42 });
+      queueFx({ k: 'sw', x: Math.round(p.x), y: Math.round(p.y), r: rad, c: '#10b981' });
+      spawnParticles(p.x, p.y, 20, '#34d399', 60, 220, 2.5, 5, 0.5);
+      for (const mate of players) {
+        if (mate.dead) continue;
+        if (Math.hypot(mate.x - p.x, mate.y - p.y) <= rad) {
+          if (mate.downed) {
+            mate.bleedTimer = Math.min(25, mate.bleedTimer + 8);
+            mate.reviveProg = Math.min(0.95, mate.reviveProg + 0.5);
+          } else {
+            const heal = Math.min(mate.maxHp - mate.hp, 40);
+            mate.hp += heal;
+            addFloatText(mate.x, mate.y - 24, `+${heal || 40} CAN`, '#34d399', 15);
+          }
+        }
+      }
+    } else if (cls.id === 'pyro') {
+      const rad = 145;
+      shockwaves.push({ x: p.x, y: p.y, radius: 12, maxRadius: rad, color: '#f97316', life: 0.38, maxLife: 0.38 });
+      queueFx({ k: 'sw', x: Math.round(p.x), y: Math.round(p.y), r: rad, c: '#f97316' });
+      dynamicLights.push({ x: p.x, y: p.y, radius: 240, color: 'rgba(251, 146, 60, 0.9)', life: 0.25, maxLife: 0.25 });
+      queueFx({ k: 'lt', x: Math.round(p.x), y: Math.round(p.y), r: 240, c: 'rgba(251, 146, 60, 0.9)', l: 0.25 });
+      spawnParticles(p.x, p.y, 26, '#fb923c', 90, 280, 3, 6, 0.5);
+      addShake(6);
+      for (const z of zombies) {
+        if (z.dead) continue;
+        const dx = z.x - p.x, dy = z.y - p.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= rad + z.radius) {
+          const dmg = Math.round(65 * (cls.fireExplodeMult || 1));
+          z.burnTimer = Math.max(z.burnTimer, 4.0);
+          z.burnOwnerId = p.id;
+          z.takeDamage(dmg, (dx / (d || 1)) * 340, (dy / (d || 1)) * 340);
+          addFloatText(z.x, z.y - z.radius - 6, `${dmg}🔥`, '#fb923c', 14);
+          if (z.dead) handleZombieDeath(z, p.id);
+        }
+      }
+      addFloatText(p.x, p.y - 28, '🔥 ATEŞ ÇEMBERİ!', '#fb923c', 15);
+    }
+  }
+
+  function spawnSupplyCrateDrop() {
+    const spots = [
+      { x: 215, y: 260 },
+      { x: 1465, y: 260 },
+      { x: 215, y: 890 },
+      { x: 1465, y: 890 },
+      { x: 840, y: 120 },
+      { x: 840, y: 1035 },
+    ];
+    const spot = spots[Math.floor(Math.random() * spots.length)];
+    const crate = new window.SupplyCrate(nextCrateId++, spot.x + (Math.random() - 0.5) * 60, spot.y + (Math.random() - 0.5) * 40);
+    crates.push(crate);
+    playSfx('crateDrop');
+    showBanner('📦 İKMAL SANDIĞI DÜŞTÜ!', 'Bahçeden topla: +90 Hurda, Can & Mühimmat!');
+    if (isOnline()) sysChat('📦 Bahçeye İkmal Sandığı düştü! Radardan yerini görebilirsin.');
+  }
+
+  function openSupplyCrate(p, crate) {
+    if (!crate || crate.opened) return;
+    crate.opened = true;
+    playSfx('crateOpen');
+    spawnParticles(crate.x, crate.y, 22, '#fbbf24', 60, 220, 2.5, 5.5, 0.5);
+    for (const mate of players) {
+      if (mate.dead) continue;
+      mate.scrap += 90;
+      const heal = Math.min(mate.maxHp - mate.hp, 30);
+      mate.hp += heal;
+      for (const wid of window.WEAPON_ORDER) {
+        const wDef = window.WEAPONS_DATA[wid];
+        const ws = mate.weapons[wid];
+        if (ws.unlocked && wDef.reserveMax !== Infinity) {
+          ws.reserve = Math.min(wDef.reserveMax, ws.reserve + Math.ceil(wDef.magSize * 1.2));
+        }
+      }
+    }
+    const bonusRoll = Math.random();
+    if (bonusRoll < 0.35) { p.grenades = Math.min(6, p.grenades + 2); addFloatText(crate.x, crate.y - 26, '+90 ⚙ • +2 BOMBA!', '#fde047', 15); }
+    else if (bonusRoll < 0.7) { p.molotovs = Math.min(5, p.molotovs + 2); addFloatText(crate.x, crate.y - 26, '+90 ⚙ • +2 MOLOTOF!', '#fb923c', 15); }
+    else { p.turretKits = Math.min(3, p.turretKits + 1); addFloatText(crate.x, crate.y - 26, '+90 ⚙ • +1 TARET!', '#38bdf8', 15); }
+    unlockAchievement('crate_hunter');
+    if (isOnline()) sysChat(`📦 ${p.name} İkmal Sandığını açtı (+90 Hurda & Mühimmat)!`);
   }
 
   // Interactive House Perimeter Shock Generator!
@@ -793,6 +1002,7 @@
         }
       }
     }
+    if (hitSet.size >= 4) unlockAchievement('high_voltage');
   }
 
   function triggerExplosion(x, y, radius, damage, color = '#f97316', hurtPlayers = false, ownerId = null) {
@@ -846,6 +1056,9 @@
       killer.score += scoreGain;
       killer.scrap += z.scrap;
 
+      if (teamKills === 1) unlockAchievement('first_blood');
+      if (killer.combo >= 10) unlockAchievement('combo_10');
+
       // Combo Milestone Announcements & Bonus Scrap!
       const milestones = { 5: ['🔥 SERİ KATİL!', 25], 10: ['⚡ DURDURULAMAZ!', 50], 15: ['💀 YOK EDİCİ!', 75], 20: ['👑 EFSANE!', 100] };
       if (milestones[killer.combo]) {
@@ -877,6 +1090,7 @@
     addFloatText(z.x, z.y - 24, `+${z.scrap} ⚙`, '#fbbf24', z.isBoss ? 18 : 12);
 
     if (z.isBoss) {
+      unlockAchievement('boss_slayer');
       showBanner('🏆 KASAP YOK EDİLDİ!', '+180 Hurda ve Efsanevi Ganimet!');
       playSfx('waveClear');
       if (isOnline()) sysChat('🏆 DEV BOSS KASAP yok edildi!');
@@ -1058,6 +1272,13 @@
       }
     }
 
+    // 1b. Landed Supply Crate
+    for (const cr of crates) {
+      if (!cr.opened && cr.dropZ <= 0 && Math.hypot(p.x - cr.x, p.y - cr.y) < 72) {
+        return { type: 'crate', target: cr };
+      }
+    }
+
     // 2. Generator Perimeter Shock (if ready!)
     const gen = map.generator;
     if (Math.hypot(p.x - (gen.x + gen.w / 2), p.y - (gen.y + gen.h / 2)) < 82) {
@@ -1082,14 +1303,18 @@
 
   function repairEntryFor(p, entry) {
     if (entry.planks >= entry.maxPlanks) return;
+    const cls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
+    const reward = cls.repairScrap || 10;
     entry.planks++;
     entry.currentPlankHp = entry.hpPerPlank;
-    p.scrap += 10;
+    p.scrap += reward;
     p.score += 25;
     teamScore += 25;
+    totalPlanksRepaired++;
+    if (totalPlanksRepaired >= 10) unlockAchievement('carpenter');
     playSfx('repair');
     spawnParticles(entry.cx, entry.cy, 8, '#d97706', 40, 140, 2, 4, 0.32);
-    addFloatText(entry.cx, entry.cy - 18, '+1 KALAS (+10 ⚙)', '#fbbf24', 12);
+    addFloatText(entry.cx, entry.cy - 18, `+1 KALAS (+${reward} ⚙)`, '#fbbf24', 12);
     map.updateFlowField(players.filter(pl => !pl.dead && !pl.downed));
   }
 
@@ -1129,6 +1354,8 @@
           p.meleeCd > 0 ? Number((p.meleeCd / p.meleeMaxCd).toFixed(2)) : 0,
           mask, upg,
           p.combo, Number(p.comboTimer.toFixed(1)),
+          CLASS_ORDER.indexOf(p.classId),
+          p.abilityCd > 0 ? Number((p.abilityCd / Math.max(1, p.abilityMaxCd)).toFixed(2)) : 0,
         ];
       }),
       z: zombies.map(z => [
@@ -1149,6 +1376,7 @@
       mn: mines.map(m => [Math.round(m.x), Math.round(m.y), m.armTimer <= 0 ? 0 : 1]),
       hz: hazards.map(h => [Math.round(h.x), Math.round(h.y), h.kind === 'fire' ? 0 : 1, h.radius, Number(h.life.toFixed(1))]),
       pk: pickups.map(pk => [Math.round(pk.x), Math.round(pk.y), PICKUP_LIST.indexOf(pk.kind), Number(pk.life.toFixed(1))]),
+      cr: crates.filter(c => !c.opened).map(c => [c.id, Math.round(c.x), Math.round(c.y), Math.round(c.dropZ), Number(c.life.toFixed(1))]),
     };
   }
 
@@ -1201,6 +1429,8 @@
       const upgArr = arr[31] || [];
       window.UPGRADES_CATALOG.forEach((u, idx) => { p.upgrades[u.id] = upgArr[idx] || 0; });
       p.combo = arr[32] || 0; p.comboTimer = arr[33] || 0;
+      p.classId = CLASS_ORDER[arr[34]] || p.classId || 'commando';
+      p.abilityPct = arr[35] || 0;
 
       if (p.id === myPlayerId && p.hp < prevHp) { hurtFlashTimer = 0.25; addShake(7); }
       nextPlayers.push(p);
@@ -1274,6 +1504,12 @@
       pk.life = pa[3];
       return pk;
     });
+
+    crates = (msg.cr || []).map(ca => {
+      const c = new window.SupplyCrate(ca[0], ca[1], ca[2]);
+      c.dropZ = ca[3]; c.life = ca[4];
+      return c;
+    });
   }
 
   function applyClientFxList(list) {
@@ -1296,6 +1532,7 @@
       } else if (ev.k === 'sl') slashArcs.push({ x: ev.x, y: ev.y, angle: ev.a, radius: 68, life: 0.16, maxLife: 0.16 });
       else if (ev.k === 'lt') dynamicLights.push({ x: ev.x, y: ev.y, radius: ev.r, color: ev.c, life: ev.l, maxLife: ev.l });
       else if (ev.k === 'bn') showBanner(ev.t, ev.s, false);
+      else if (ev.k === 'ac') unlockAchievement(ev.id, false);
     }
   }
 
@@ -1374,10 +1611,17 @@
       if (p.fireCd > 0) p.fireCd -= dt;
       if (p.meleeCd > 0) p.meleeCd -= dt;
       if (p.dashCd > 0) p.dashCd -= dt;
+      if (p.abilityCd > 0) p.abilityCd = Math.max(0, p.abilityCd - dt);
+      if (p.adrenalineTimer > 0) p.adrenalineTimer -= dt;
       if (p.muzzleFlash > 0) p.muzzleFlash -= dt;
       if (p.doubleDmgTimer > 0) p.doubleDmgTimer -= dt;
       if (p.frenzyTimer > 0) p.frenzyTimer -= dt;
       if (p.repairCd > 0) p.repairCd -= dt;
+
+      const pCls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
+      if (!p.downed && pCls.regenPerSec > 0 && p.hp < p.maxHp) {
+        p.hp = Math.min(p.maxHp, p.hp + pCls.regenPerSec * dt);
+      }
 
       if (p.comboTimer > 0) {
         p.comboTimer -= dt;
@@ -1409,7 +1653,7 @@
         continue;
       }
 
-      const moveSpeed = 235 * (1 + (p.upgrades.speed || 0) * 0.11) * (p.frenzyTimer > 0 ? 1.18 : 1);
+      const moveSpeed = 235 * (1 + (p.upgrades.speed || 0) * 0.11) * (pCls.speedMult || 1) * (p.frenzyTimer > 0 ? 1.18 : 1);
       if (p.dashTimer > 0) {
         p.dashTimer -= dt;
         p.x += p.dashDirX * 670 * dt;
@@ -1439,23 +1683,26 @@
         const inter = getNearestInteractableFor(p);
         if (inter && inter.type === 'revive') {
           const downedMate = inter.target;
-          downedMate.reviveProg += dt / 1.8;
+          downedMate.reviveProg += (dt / 1.8) * (pCls.reviveMult || 1);
           downedMate.bleedTimer = Math.min(25, downedMate.bleedTimer + dt * 0.7);
           if (downedMate.reviveProg >= 1) {
             downedMate.downed = false; downedMate.reviveProg = 0;
             downedMate.hp = Math.round(downedMate.maxHp * 0.5);
             downedMate.invuln = 2.2;
             p.scrap += 30; p.score += 150; teamScore += 150;
+            unlockAchievement('lifesaver');
             playSfx('pickup');
             addFloatText(downedMate.x, downedMate.y - 24, 'KALDIRILDI!', '#34d399', 15);
             addFloatText(p.x, p.y - 24, '+30 ⚙ KURTARMA', '#fbbf24', 13);
             sysChat(`💚 ${p.name}, ${downedMate.name} adlı oyuncuyu kaldırdı!`);
           }
+        } else if (inter && inter.type === 'crate') {
+          openSupplyCrate(p, inter.target);
         } else if (inter && inter.type === 'generator' && map.generatorCd <= 0) {
           triggerGeneratorShock(p);
         } else if (inter && inter.type === 'barricade' && p.repairCd <= 0) {
           repairEntryFor(p, inter.target);
-          p.repairCd = 0.42;
+          p.repairCd = 0.42 / (pCls.repairMult || 1);
         }
       }
     }
@@ -1473,6 +1720,12 @@
       const standing = players.filter(p => !p.dead && !p.downed);
       if (standing.length > 0) map.updateFlowField(standing);
       flowTimer = 0.35;
+    }
+
+    // Supply Crate scheduled drop timer
+    if (crateDropTimer > 0) {
+      crateDropTimer -= dt;
+      if (crateDropTimer <= 0) spawnSupplyCrateDrop();
     }
 
     // Waves
@@ -1548,13 +1801,14 @@
       if (g.fuse <= 0) {
         const owner = players.find(pl => pl.id === g.ownerId);
         const dmgLvl = owner ? (owner.upgrades.damage || 0) : 0;
+        const fireMult = owner ? ((CLASSES_DATA[owner.classId] || CLASSES_DATA.commando).fireExplodeMult || 1) : 1;
         if (g.isMolotov) {
           playSfx('molotovBreak');
           addShake(6);
           hazards.push(new window.HazardZone(g.x, g.y, 'fire', 82, 6.8, g.ownerId));
           spawnParticles(g.x, g.y, 20, '#f97316', 50, 190, 3, 6, 0.5);
         } else {
-          triggerExplosion(g.x, g.y, 145, 210 * (1 + dmgLvl * 0.15), '#f97316', false, g.ownerId);
+          triggerExplosion(g.x, g.y, 145, 210 * (1 + dmgLvl * 0.15) * fireMult, '#f97316', false, g.ownerId);
         }
         grenades.splice(i, 1);
       }
@@ -1587,12 +1841,15 @@
       if (h.tick <= 0) {
         h.tick = 0.42;
         if (h.kind === 'fire') {
+          const owner = players.find(pl => pl.id === h.ownerId);
+          const fireMult = owner ? ((CLASSES_DATA[owner.classId] || CLASSES_DATA.commando).fireExplodeMult || 1) : 1;
+          const tickDmg = Math.round(18 * fireMult);
           for (const z of zombies) {
             if (!z.dead && Math.hypot(z.x - h.x, z.y - h.y) <= h.radius + z.radius) {
               z.burnTimer = Math.max(z.burnTimer, 3.0);
               z.burnOwnerId = h.ownerId;
-              z.takeDamage(18, 0, 0);
-              addFloatText(z.x, z.y - z.radius - 6, '18🔥', '#fb923c', 12);
+              z.takeDamage(tickDmg, 0, 0);
+              addFloatText(z.x, z.y - z.radius - 6, `${tickDmg}🔥`, '#fb923c', 12);
               if (z.dead) handleZombieDeath(z, h.ownerId);
             }
           }
@@ -1685,6 +1942,20 @@
       if (z.lungeAnim > 0) z.lungeAnim = Math.max(0, z.lungeAnim - dt * 4.5);
       if (z.attackTimer > 0) z.attackTimer -= dt;
       if (z.shockTimer > 0) z.shockTimer -= dt;
+      if (z.revealed > 0) z.revealed -= dt;
+
+      if (z.stealth) {
+        for (const sp of standingPlayers) {
+          const dx = z.x - sp.x, dy = z.y - sp.y;
+          const d = Math.hypot(dx, dy);
+          if (d < 380) {
+            let diff = Math.atan2(dy, dx) - sp.angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            if (Math.abs(diff) < 0.38 || d < 95) { z.revealed = 0.25; break; }
+          }
+        }
+      }
 
       // Burn DoT
       if (z.burnTimer > 0) {
@@ -1895,6 +2166,24 @@
       }
     }
 
+    // Update Supply Crates (descend + walk-over / life decay)
+    for (let i = crates.length - 1; i >= 0; i--) {
+      const cr = crates[i];
+      if (cr.opened) { crates.splice(i, 1); continue; }
+      if (cr.dropZ > 0) {
+        cr.dropZ = Math.max(0, cr.dropZ - 120 * dt);
+      } else {
+        cr.life -= dt;
+        if (cr.life <= 0) { crates.splice(i, 1); continue; }
+        for (const p of players) {
+          if (!p.dead && !p.downed && Math.hypot(p.x - cr.x, p.y - cr.y) < p.radius + cr.radius + 8) {
+            openSupplyCrate(p, cr);
+            break;
+          }
+        }
+      }
+    }
+
     updateVisualEffects(dt);
     updateCamera(dt, viewW, viewH);
     updateHUD();
@@ -1923,9 +2212,26 @@
         p.angle += diff * lerpFactor;
       }
     }
+    const standingCl = players.filter(p => !p.dead && !p.downed);
     for (const z of zombies) {
       z.x += (z.tx - z.x) * lerpFactor;
       z.y += (z.ty - z.y) * lerpFactor;
+      if (z.revealed > 0) z.revealed -= dt;
+      if (z.stealth) {
+        for (const sp of standingCl) {
+          const dx = z.x - sp.x, dy = z.y - sp.y;
+          const d = Math.hypot(dx, dy);
+          if (d < 380) {
+            let diff = Math.atan2(dy, dx) - sp.angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            if (Math.abs(diff) < 0.38 || d < 95) { z.revealed = 0.25; break; }
+          }
+        }
+      }
+    }
+    for (const cr of crates) {
+      if (cr.dropZ > 0) cr.dropZ = Math.max(0, cr.dropZ - 120 * dt);
     }
 
     netInputTimer -= dt;
@@ -1943,6 +2249,24 @@
         wx: Math.round(mouse.worldX),
         wy: Math.round(mouse.worldY),
       });
+    }
+
+    // Update Supply Crates (descend + walk-over / life decay)
+    for (let i = crates.length - 1; i >= 0; i--) {
+      const cr = crates[i];
+      if (cr.opened) { crates.splice(i, 1); continue; }
+      if (cr.dropZ > 0) {
+        cr.dropZ = Math.max(0, cr.dropZ - 120 * dt);
+      } else {
+        cr.life -= dt;
+        if (cr.life <= 0) { crates.splice(i, 1); continue; }
+        for (const p of players) {
+          if (!p.dead && !p.downed && Math.hypot(p.x - cr.x, p.y - cr.y) < p.radius + cr.radius + 8) {
+            openSupplyCrate(p, cr);
+            break;
+          }
+        }
+      }
     }
 
     updateVisualEffects(dt);
@@ -2033,7 +2357,7 @@
     for (const hz of hazards) hz.draw(ctx, gameTime);
     for (const mn of mines) mn.draw(ctx, gameTime);
 
-    // 3. Shells, Pickups, Turrets, Grenades, Zombies
+    // 3. Shells, Pickups, Crates, Turrets, Grenades, Zombies
     for (const s of shells) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, s.life);
@@ -2041,6 +2365,7 @@
       ctx.fillStyle = s.color; ctx.fillRect(-3, -1.5, 6, 3);
       ctx.restore();
     }
+    for (const cr of crates) cr.draw(ctx, gameTime);
     for (const p of pickups) p.draw(ctx, gameTime);
     for (const t of turrets) t.draw(ctx);
     for (const g of grenades) g.draw(ctx, gameTime);
@@ -2323,14 +2648,22 @@
     radarCtx.fillStyle = map.generatorCd <= 0 ? '#38bdf8' : '#475569';
     radarCtx.fillRect((gen.x + gen.w / 2) * sx - 2.5, (gen.y + gen.h / 2) * sy - 2.5, 5, 5);
 
+    // Supply Crates on Radar (pulsing gold!)
+    for (const cr of crates) {
+      if (cr.opened) continue;
+      radarCtx.fillStyle = Math.sin(gameTime * 10) > 0 ? '#fde047' : '#f59e0b';
+      radarCtx.fillRect(cr.x * sx - 3.5, cr.y * sy - 3.5, 7, 7);
+    }
+
     // Turrets & Mines
     radarCtx.fillStyle = '#7dd3fc';
     for (const t of turrets) radarCtx.fillRect(t.x * sx - 2, t.y * sy - 2, 4, 4);
     radarCtx.fillStyle = '#fb923c';
     for (const m of mines) radarCtx.fillRect(m.x * sx - 1.5, m.y * sy - 1.5, 3, 3);
 
-    // Zombies & Boss
+    // Zombies & Boss (stealth phantoms only blip briefly when revealed!)
     for (const z of zombies) {
+      if (z.stealth && z.revealed <= 0) continue;
       if (z.isBoss) {
         radarCtx.fillStyle = '#ff2a2a';
         radarCtx.beginPath();
@@ -2771,13 +3104,14 @@
     if (inter) {
       dom.contextPrompt.classList.remove('hidden');
       if (inter.type === 'revive') dom.contextPromptText.textContent = `${inter.target.name} Kaldır (Basılı Tut)`;
+      else if (inter.type === 'crate') dom.contextPromptText.textContent = '📦 İkmal Sandığını Aç (+90 Hurda & Mühimmat)';
       else if (inter.type === 'generator') {
         dom.contextPromptText.textContent = map.generatorCd <= 0
           ? '⚡ Jeneratör Şok Dalgasını Ateşle!'
           : `⚡ Jeneratör Şarj Oluyor (${Math.ceil(map.generatorCd)} sn)`;
       } else if (inter.type === 'barricade') {
         const e = inter.target;
-        dom.contextPromptText.textContent = `${e.name} Onar (${e.planks}/${e.maxPlanks}) [+10 Hurda]`;
+        dom.contextPromptText.textContent = `${e.name} Onar (${e.planks}/${e.maxPlanks}) [+${(CLASSES_DATA[me.classId] || CLASSES_DATA.commando).repairScrap || 10} Hurda]`;
       } else {
         dom.contextPromptText.textContent = 'Tezgahı Aç (Silah & Geliştirme)';
       }
@@ -2786,7 +3120,10 @@
     }
 
     // Buff badge
-    if (me.doubleDmgTimer > 0) {
+    if (me.adrenalineTimer > 0) {
+      dom.activeBuffBadge.classList.remove('hidden');
+      dom.activeBuffText.textContent = `⚡ ADRENALİN ${Math.ceil(me.adrenalineTimer)}s`;
+    } else if (me.doubleDmgTimer > 0) {
       dom.activeBuffBadge.classList.remove('hidden');
       dom.activeBuffText.textContent = `2X HASAR ${Math.ceil(me.doubleDmgTimer)}s`;
     } else if (me.frenzyTimer > 0) {
@@ -2822,7 +3159,14 @@
       return `<span class="b-dot ${cls}" title="${e.name}: ${e.planks}/${e.maxPlanks}"></span>`;
     }).join('');
 
-    // Utilities
+    // Utilities & Class Ability [C]
+    const myCls = CLASSES_DATA[me.classId] || CLASSES_DATA.commando;
+    dom.abilityIcon.textContent = myCls.abilityIcon;
+    dom.abilityName.textContent = myCls.abilityName;
+    const abRatio = Net.mode === 'client' ? (me.abilityPct || 0) : (me.abilityCd > 0 ? me.abilityCd / Math.max(1, me.abilityMaxCd) : 0);
+    dom.cdAbility.style.height = `${abRatio * 100}%`;
+    dom.slotAbility.classList.toggle('empty', abRatio > 0.01);
+
     dom.grenadeCount.textContent = me.grenades;
     dom.molotovCount.textContent = me.molotovs;
     dom.mineCount.textContent = me.mines;
@@ -2857,9 +3201,19 @@
     if (shopOpen) renderShop();
   }
 
+  function flashShopBtn(btn) {
+    if (!btn) return;
+    btn.classList.add('flash-ok');
+    setTimeout(() => btn.classList.remove('flash-ok'), 220);
+  }
+
   function requestBuy(category, id) {
     const me = getMyPlayer();
     if (!me) return;
+    if (shopRefs) {
+      const refMap = category === 'weapon' ? shopRefs.weapons : (category === 'supply' ? shopRefs.supplies : shopRefs.upgrades);
+      if (refMap && refMap[id]) flashShopBtn(refMap[id].btn);
+    }
     if (isAuthority()) {
       if (processShopBuy(me, category, id)) { buildWeaponHotbar(); renderShop(); updateHUD(); }
     } else {
@@ -3041,6 +3395,10 @@
     if (isAuthority()) doMeleeFor(getMyPlayer());
     else Net.sendToHost({ t: 'action', act: 'melee' });
   }
+  function requestAbility() {
+    if (isAuthority()) useClassAbilityFor(getMyPlayer());
+    else Net.sendToHost({ t: 'action', act: 'ability' });
+  }
   function requestGrenade() {
     if (isAuthority()) throwGrenadeFor(getMyPlayer(), mouse.worldX, mouse.worldY);
     else Net.sendToHost({ t: 'action', act: 'grenade', wx: Math.round(mouse.worldX), wy: Math.round(mouse.worldY) });
@@ -3086,10 +3444,12 @@
 
     dom.lobbyPlayerList.innerHTML = list.map(lp => {
       const pal = COLORS[lp.colorIdx % COLORS.length];
+      const cls = CLASSES_DATA[lp.classId] || CLASSES_DATA.commando;
       return `<div class="lobby-player-row">
         <div class="lp-left">
           <span class="squad-dot" style="background:${pal.tag}; width:12px; height:12px;"></span>
           <span>${escapeHtml(lp.name)} ${lp.id === Net.myId ? '(Sen)' : ''}</span>
+          <span class="lp-badge" style="background:rgba(56,189,248,0.16);color:#bae6fd">${cls.icon} ${cls.name}</span>
         </div>
         ${lp.isHost ? '<span class="lp-badge">👑 KURUCU</span>' : '<span class="lp-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7">HAZIR</span>'}
       </div>`;
@@ -3114,7 +3474,7 @@
   Net.on('playerJoin', (info, conn) => {
     sysChat(`🟢 ${info.name} odaya katıldı!`);
     if (state === 'playing' || state === 'gameover') {
-      const newP = createPlayer(info.id, info.name, info.colorIdx);
+      const newP = createPlayer(info.id, info.name, info.colorIdx, info.classId || 'commando');
       newP.scrap = 70 + (wave - 1) * 40;
       players.push(newP);
       conn.send({ t: 'start', roomCode: Net.roomCode });
@@ -3150,11 +3510,22 @@
     else if (msg.act === 'reload') startReloadFor(p);
     else if (msg.act === 'dash') doDashFor(p, msg.dx || 0, msg.dy || 0);
     else if (msg.act === 'melee') doMeleeFor(p);
+    else if (msg.act === 'ability') useClassAbilityFor(p);
     else if (msg.act === 'grenade') throwGrenadeFor(p, msg.wx, msg.wy);
     else if (msg.act === 'molotov') throwMolotovFor(p, msg.wx, msg.wy);
     else if (msg.act === 'mine') placeMineFor(p);
     else if (msg.act === 'turret') deployTurretFor(p);
     else if (msg.act === 'ping') addPingMarker(msg.wx, msg.wy, p.name, p.colorIdx, true);
+    else if (msg.act === 'interact') {
+      const inter = getNearestInteractableFor(p);
+      const pCls = CLASSES_DATA[p.classId] || CLASSES_DATA.commando;
+      if (inter && inter.type === 'crate') openSupplyCrate(p, inter.target);
+      else if (inter && inter.type === 'generator' && map.generatorCd <= 0) triggerGeneratorShock(p);
+      else if (inter && inter.type === 'barricade' && p.repairCd <= 0) {
+        repairEntryFor(p, inter.target);
+        p.repairCd = 0.42 / (pCls.repairMult || 1);
+      }
+    }
     else if (msg.act === 'buy') {
       if (processShopBuy(p, msg.cat, msg.id)) {
         Net.sendTo(peerId, buildStatePacket());
@@ -3170,8 +3541,9 @@
     map.clearDecals();
     map.resetBarricades(0);
     clientZombiesByUid.clear();
+    zombies = []; grenades = []; mines = []; hazards = []; turrets = []; pickups = []; crates = [];
     clientBullets = []; clientAcidBolts = [];
-    players = Net.lobbyPlayers.map(lp => createPlayer(lp.id, lp.name, lp.colorIdx));
+    players = Net.lobbyPlayers.map(lp => createPlayer(lp.id, lp.name, lp.colorIdx, lp.classId || 'commando'));
     dom.startScreen.classList.add('hidden');
     dom.lobbyScreen.classList.add('hidden');
     dom.gameoverScreen.classList.add('hidden');
@@ -3191,7 +3563,9 @@
 
   Net.on('restart', () => {
     map.clearDecals(); map.resetBarricades(0);
-    clientZombiesByUid.clear(); clientBullets = []; clientAcidBolts = [];
+    clientZombiesByUid.clear();
+    zombies = []; grenades = []; mines = []; hazards = []; turrets = []; pickups = []; crates = [];
+    clientBullets = []; clientAcidBolts = [];
     dom.chatMessages.innerHTML = '';
     dom.gameoverScreen.classList.add('hidden');
     dom.pauseScreen.classList.add('hidden');
@@ -3361,6 +3735,7 @@
     if (e.code === 'KeyR') requestReload();
     else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') { e.preventDefault(); requestDash(); }
     else if (e.code === 'KeyV') requestMelee();
+    else if (e.code === 'KeyC') requestAbility();
     else if (e.code === 'KeyG') requestGrenade();
     else if (e.code === 'KeyF') requestMolotov();
     else if (e.code === 'KeyQ') requestMine();
@@ -3376,12 +3751,20 @@
       const me = getMyPlayer();
       const inter = getNearestInteractableFor(me);
       if (inter && inter.type === 'workbench') openShop();
-      else if (inter && inter.type === 'generator' && isAuthority() && map.generatorCd <= 0) triggerGeneratorShock(me);
-      else if (inter && inter.type === 'barricade' && isAuthority() && me.repairCd <= 0) {
+      else if (!isAuthority()) Net.sendToHost({ t: 'action', act: 'interact' });
+      else if (inter && inter.type === 'crate') openSupplyCrate(me, inter.target);
+      else if (inter && inter.type === 'generator' && map.generatorCd <= 0) triggerGeneratorShock(me);
+      else if (inter && inter.type === 'barricade' && me.repairCd <= 0) {
+        const pCls = CLASSES_DATA[me.classId] || CLASSES_DATA.commando;
         repairEntryFor(me, inter.target);
-        me.repairCd = 0.42;
+        me.repairCd = 0.42 / (pCls.repairMult || 1);
       }
     } else if (e.code === 'Enter' && intermission) requestSkipWave();
+  });
+
+  window.addEventListener('blur', () => {
+    for (const k in keys) keys[k] = false;
+    mouse.down = false;
   });
 
   window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -3452,6 +3835,8 @@
   }
 
   loadHighScore();
+  loadAchievements();
+  renderClassPickers();
   checkInviteParam();
 
   function loop(now) {

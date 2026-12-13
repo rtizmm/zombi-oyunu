@@ -233,6 +233,32 @@ class SoundEngine {
     setTimeout(() => this._playTone(523, 587, 0.2, 'triangle', 0.16), 140);
     setTimeout(() => this._playTone(659, 784, 0.32, 'triangle', 0.18), 280);
   }
+
+  ability() {
+    this.init();
+    this._playTone(360, 720, 0.14, 'triangle', 0.18);
+    setTimeout(() => this._playTone(540, 1080, 0.18, 'sine', 0.16), 70);
+  }
+
+  crateDrop() {
+    this.init();
+    this._playTone(760, 260, 0.36, 'sine', 0.14);
+    setTimeout(() => this._playNoise(0.22, 420, 'lowpass', 0.28), 320);
+  }
+
+  crateOpen() {
+    this.init();
+    this._playTone(480, 720, 0.08, 'square', 0.12);
+    setTimeout(() => this._playTone(660, 990, 0.14, 'triangle', 0.18), 90);
+    setTimeout(() => this._playTone(990, 1320, 0.18, 'sine', 0.16), 190);
+  }
+
+  achievement() {
+    this.init();
+    this._playTone(523, 587, 0.12, 'triangle', 0.15);
+    setTimeout(() => this._playTone(659, 784, 0.14, 'triangle', 0.16), 110);
+    setTimeout(() => this._playTone(1046, 1174, 0.28, 'sine', 0.18), 230);
+  }
 }
 
 window.SFX = new SoundEngine();

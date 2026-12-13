@@ -6,9 +6,10 @@ class NetManager {
     this.roomCode = '';
     this.myId = 'local';
     this.myName = this._loadName();
+    this.myClass = this._loadClass();
     this.connections = new Map(); // host: peerId -> DataConnection
     this.hostConn = null;         // client: DataConnection to host
-    this.lobbyPlayers = [];       // [{ id, name, colorIdx, isHost }]
+    this.lobbyPlayers = [];       // [{ id, name, colorIdx, isHost, classId }]
     this.connected = false;
     this.pingMs = 0;
     this._pingInterval = null;
@@ -27,6 +28,32 @@ class NetManager {
     const clean = (name || '').trim().slice(0, 14) || 'Oyuncu';
     this.myName = clean;
     try { localStorage.setItem('siginak_player_name', clean); } catch (_) {}
+  }
+
+  _loadClass() {
+    try {
+      const c = localStorage.getItem('siginak_player_class');
+      if (c && ['commando', 'engineer', 'medic', 'pyro'].includes(c)) return c;
+    } catch (_) {}
+    return 'commando';
+  }
+
+  setClass(classId) {
+    const valid = ['commando', 'engineer', 'medic', 'pyro'].includes(classId) ? classId : 'commando';
+    this.myClass = valid;
+    try { localStorage.setItem('siginak_player_class', valid); } catch (_) {}
+  }
+
+  changeClass(classId) {
+    this.setClass(classId);
+    if (this.mode === 'host') {
+      const me = this.lobbyPlayers.find(p => p.id === 'host');
+      if (me) me.classId = this.myClass;
+      this.broadcast({ t: 'lobby', lobby: this.lobbyPlayers });
+      this._emit('lobby', this.lobbyPlayers, this.roomCode, true);
+    } else if (this.mode === 'client') {
+      this.sendToHost({ t: 'setClass', classId: this.myClass });
+    }
   }
 
   on(event, fn) {
@@ -142,7 +169,7 @@ class NetManager {
         this.roomCode = code;
         this.myId = 'host';
         this.connected = true;
-        this.lobbyPlayers = [{ id: 'host', name: this.myName, colorIdx: 0, isHost: true }];
+        this.lobbyPlayers = [{ id: 'host', name: this.myName, colorIdx: 0, isHost: true, classId: this.myClass }];
         this._emit('status', `Oda hazır! Kodu arkadaşlarınla paylaş: ${code}`, 'ok');
         this._emit('lobby', this.lobbyPlayers, code, true);
         resolve(true);
@@ -192,12 +219,20 @@ class NetManager {
           if (!usedColors.has(i)) { colorIdx = i; break; }
         }
         const guestName = String(msg.name || 'Oyuncu').trim().slice(0, 14) || 'Oyuncu';
-        const info = { id: conn.peer, name: guestName, colorIdx, isHost: false };
+        const guestClass = ['commando', 'engineer', 'medic', 'pyro'].includes(msg.classId) ? msg.classId : 'commando';
+        const info = { id: conn.peer, name: guestName, colorIdx, isHost: false, classId: guestClass };
         this.lobbyPlayers.push(info);
         conn.send({ t: 'welcome', id: conn.peer, roomCode: this.roomCode, lobby: this.lobbyPlayers });
         this.broadcast({ t: 'lobby', lobby: this.lobbyPlayers });
         this._emit('lobby', this.lobbyPlayers, this.roomCode, true);
         this._emit('playerJoin', info, conn);
+      } else if (msg.t === 'setClass') {
+        const sender = this.lobbyPlayers.find(p => p.id === conn.peer);
+        if (sender && ['commando', 'engineer', 'medic', 'pyro'].includes(msg.classId)) {
+          sender.classId = msg.classId;
+          this.broadcast({ t: 'lobby', lobby: this.lobbyPlayers });
+          this._emit('lobby', this.lobbyPlayers, this.roomCode, true);
+        }
       } else if (msg.t === 'ping') {
         conn.send({ t: 'pong', ts: msg.ts });
       } else if (msg.t === 'input') {
@@ -264,7 +299,7 @@ class NetManager {
         this.hostConn = conn;
 
         conn.on('open', () => {
-          conn.send({ t: 'hello', name: this.myName });
+          conn.send({ t: 'hello', name: this.myName, classId: this.myClass });
         });
 
         conn.on('data', (msg) => {
