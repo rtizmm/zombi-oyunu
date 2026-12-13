@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SIĞINAK: Ölü Gecesi — 2D Zombi Hayatta Kalma</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-wrapper">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Damage & Low HP Vignette -->
+    <div id="damage-vignette"></div>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+      <!-- Top Left: Player Vitals -->
+      <div class="hud-panel hud-top-left">
+        <div class="stat-row">
+          <span class="stat-label">CAN</span>
+          <div class="bar-track hp-track">
+            <div id="hp-bar" class="bar-fill hp-fill" style="width: 100%"></div>
+            <span id="hp-text" class="bar-text">100 / 100</span>
+          </div>
+        </div>
+        <div class="stat-row compact">
+          <span class="stat-label">KAÇIŞ</span>
+          <div class="bar-track dash-track">
+            <div id="dash-bar" class="bar-fill dash-fill" style="width: 100%"></div>
+          </div>
+        </div>
+        <div class="currency-row">
+          <div class="currency-badge scrap-badge" title="Hurda (Silah ve Yükseltme)">
+            <span class="badge-icon">⚙</span>
+            <span id="scrap-count">50</span>
+            <span class="badge-unit">HURDA</span>
+          </div>
+          <div class="currency-badge kill-badge" title="Öldürülen Zombi">
+            <span class="badge-icon">💀</span>
+            <span id="kill-count">0</span>
+            <span class="badge-unit">ZOMBİ</span>
+          </div>
+          <div id="active-buff-badge" class="currency-badge buff-badge hidden">
+            <span id="active-buff-text">2X HASAR</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top Center: Wave & Remaining Zombies -->
+      <div class="hud-panel hud-top-center">
+        <div class="wave-title">DALGA <span id="wave-number">1</span></div>
+        <div class="wave-sub">
+          <span id="wave-status-text">Kalan Zombi: <strong id="zombies-left">0</strong></span>
+        </div>
+        <div id="barricade-summary" class="barricade-dots" title="Ev Barikat Durumu"></div>
+      </div>
+
+      <!-- Top Right: Controls & Quick Buttons -->
+      <div class="hud-panel hud-top-right">
+        <div class="score-line">SKOR: <strong id="score-count">0</strong></div>
+        <div class="hud-actions">
+          <button id="btn-shop" class="hud-btn accent" title="Mağaza (B)">🛒 Mağaza [B]</button>
+          <button id="btn-mute" class="hud-btn" title="Ses (M)">🔊</button>
+          <button id="btn-pause" class="hud-btn" title="Duraklat (ESC)">⏸</button>
+        </div>
+      </div>
+
+      <!-- Center Announcement Banner -->
+      <div id="wave-banner" class="hidden">
+        <div id="wave-banner-title">DALGA 1</div>
+        <div id="wave-banner-sub">Barikatları koru!</div>
+      </div>
+
+      <!-- Context Prompt (Repair / Next Wave) -->
+      <div id="context-prompt" class="hidden">
+        <span class="key-cap">E</span> <span id="context-prompt-text">Barikat Onar</span>
+      </div>
+
+      <!-- Between-Wave Next Wave Banner -->
+      <div id="intermission-bar" class="hidden">
+        <span>Sonraki dalga <strong id="intermission-timer">8</strong> sn — </span>
+        <button id="btn-open-shop-inter" class="inline-btn">Mağaza [B]</button>
+        <button id="btn-skip-wave" class="inline-btn primary">Hemen Başlat [ENTER]</button>
+      </div>
+
+      <!-- Bottom Left: Utilities (Grenade, Turret, Melee) -->
+      <div class="hud-panel hud-bottom-left">
+        <div class="util-slot" id="slot-melee" title="Yakın Dövüş / İtme (Sağ Tık veya V)">
+          <span class="slot-key">SAĞ TIK</span>
+          <span class="slot-icon">🔪</span>
+          <span class="slot-name">Bıçak</span>
+          <div class="slot-cd" id="cd-melee"></div>
+        </div>
+        <div class="util-slot" id="slot-grenade" title="El Bombası (G)">
+          <span class="slot-key">G</span>
+          <span class="slot-icon">💣</span>
+          <span class="slot-count" id="grenade-count">2</span>
+        </div>
+        <div class="util-slot" id="slot-turret" title="Otomatik Taret Kur (T)">
+          <span class="slot-key">T</span>
+          <span class="slot-icon">🔫</span>
+          <span class="slot-count" id="turret-count">0</span>
+        </div>
+      </div>
+
+      <!-- Bottom Center: Weapon Hotbar -->
+      <div id="weapon-hotbar" class="hud-bottom-center"></div>
+
+      <!-- Bottom Right: Active Ammo Display -->
+      <div class="hud-panel hud-bottom-right">
+        <div id="active-weapon-name" class="weapon-name">9mm Tabanca</div>
+        <div class="ammo-readout">
+          <span id="ammo-mag">12</span>
+          <span class="ammo-sep">/</span>
+          <span id="ammo-reserve">∞</span>
+        </div>
+        <div id="reload-hint" class="reload-hint">Şarjör: [R]</div>
+      </div>
+    </div>
+
+    <!-- START SCREEN -->
+    <div id="start-screen" class="overlay">
+      <div class="modal-card start-card">
+        <div class="eyebrow">2D EV SAVUNMA &amp; HAYATTA KALMA</div>
+        <h1 class="game-title">SIĞINAK<span class="title-accent">: ÖLÜ GECESİ</span></h1>
+        <p class="subtitle">
+          Gece çöktü. Evin kapı ve pencerelerini barikatla, dalga dalga saldıran zombileri püskürt,
+          hurda topla ve cephaneliğini güçlendir!
+        </p>
+
+        <div class="controls-grid">
+          <div class="ctrl-item"><kbd>W A S D</kbd><span>Hareket Et</span></div>
+          <div class="ctrl-item"><kbd>Fare / Sol Tık</kbd><span>Nişan &amp; Ateş</span></div>
+          <div class="ctrl-item"><kbd>Sağ Tık / V</kbd><span>Bıçak &amp; İtme</span></div>
+          <div class="ctrl-item"><kbd>Space / Shift</kbd><span>Hızlı Kaçış (Dash)</span></div>
+          <div class="ctrl-item"><kbd>E</kbd><span>Barikat Onar (+Hurda)</span></div>
+          <div class="ctrl-item"><kbd>R</kbd><span>Şarjör Değiştir</span></div>
+          <div class="ctrl-item"><kbd>G</kbd> / <kbd>T</kbd><span>Bomba / Taret Kur</span></div>
+          <div class="ctrl-item"><kbd>B</kbd> / <kbd>1-4</kbd><span>Mağaza / Silahlar</span></div>
+        </div>
+
+        <div class="best-record" id="start-highscore">En Yüksek Skor: 0 (Dalga 0)</div>
+
+        <button id="btn-start" class="primary-cta">HAYATTA KALMAYA BAŞLA</button>
+      </div>
+    </div>
+
+    <!-- SHOP / WORKBENCH OVERLAY -->
+    <div id="shop-screen" class="overlay hidden">
+      <div class="modal-card shop-card">
+        <div class="shop-header">
+          <div>
+            <h2>🔧 SIĞINAK TEZGAHI</h2>
+            <p class="shop-sub">Oyun duraklatıldı — Hurdalarınla silah, mühimmat ve geliştirme al.</p>
+          </div>
+          <div class="shop-header-right">
+            <div class="shop-scrap">⚙ <span id="shop-scrap-count">0</span> HURDA</div>
+            <button id="btn-close-shop" class="close-btn">Devam Et [B / ESC]</button>
+          </div>
+        </div>
+
+        <div class="shop-sections">
+          <div class="shop-section">
+            <h3>SİLAHLAR</h3>
+            <div id="shop-weapons" class="shop-grid"></div>
+          </div>
+          <div class="shop-section">
+            <h3>MALZEME &amp; SAVUNMA</h3>
+            <div id="shop-supplies" class="shop-grid"></div>
+          </div>
+          <div class="shop-section">
+            <h3>KARAKTER &amp; EV GELİŞTİRMELERİ</h3>
+            <div id="shop-upgrades" class="shop-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAUSE OVERLAY -->
+    <div id="pause-screen" class="overlay hidden">
+      <div class="modal-card compact-card">
+        <h2>OYUN DURAKLATILDI</h2>
+        <div class="button-stack">
+          <button id="btn-resume" class="primary-cta">Devam Et</button>
+          <button id="btn-pause-shop" class="secondary-cta">Tezgah / Mağaza [B]</button>
+          <button id="btn-restart-pause" class="danger-cta">Baştan Başla</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- GAME OVER OVERLAY -->
+    <div id="gameover-screen" class="overlay hidden">
+      <div class="modal-card compact-card gameover-card">
+        <div class="eyebrow danger">SIĞINAK DÜŞTÜ</div>
+        <h2>ÖLDÜN</h2>
+        <div class="stats-summary">
+          <div class="summary-box">
+            <span>ULAŞILAN DALGA</span>
+            <strong id="go-wave">1</strong>
+          </div>
+          <div class="summary-box">
+            <span>ÖLDÜRÜLEN ZOMBİ</span>
+            <strong id="go-kills">0</strong>
+          </div>
+          <div class="summary-box">
+            <span>TOPLAM SKOR</span>
+            <strong id="go-score">0</strong>
+          </div>
+          <div class="summary-box">
+            <span>REKOR SKOR</span>
+            <strong id="go-best">0</strong>
+          </div>
+        </div>
+        <button id="btn-restart" class="primary-cta">TEKRAR OYNA</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/audio.js"></script>
+  <script src="js/weapons.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/entities.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
