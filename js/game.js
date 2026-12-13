@@ -1166,6 +1166,7 @@
 
     const prevById = new Map(players.map(p => [p.id, p]));
     const nextPlayers = [];
+    let anyHotbarDirty = false;
     for (const arr of msg.p) {
       const id = arr[0];
       let p = prevById.get(id);
@@ -1179,12 +1180,12 @@
       const newWeaponId = window.WEAPON_ORDER[arr[12]] || 'pistol';
       const mags = arr[13]; const ress = arr[14];
       const mask = arr[30];
-      let hotbarDirty = p.id === myPlayerId && p.weaponId !== newWeaponId;
+      if (p.id === myPlayerId && p.weaponId !== newWeaponId) anyHotbarDirty = true;
       p.weaponId = newWeaponId;
 
       window.WEAPON_ORDER.forEach((wid, idx) => {
         const unl = !!(mask & (1 << idx));
-        if (p.id === myPlayerId && p.weapons[wid].unlocked !== unl) hotbarDirty = true;
+        if (p.id === myPlayerId && p.weapons[wid].unlocked !== unl) anyHotbarDirty = true;
         p.weapons[wid].unlocked = unl;
         p.weapons[wid].mag = mags[idx] != null ? mags[idx] : 0;
         p.weapons[wid].reserve = ress[idx] < 0 ? Infinity : (ress[idx] || 0);
@@ -1202,10 +1203,10 @@
       p.combo = arr[32] || 0; p.comboTimer = arr[33] || 0;
 
       if (p.id === myPlayerId && p.hp < prevHp) { hurtFlashTimer = 0.25; addShake(7); }
-      if (hotbarDirty) buildWeaponHotbar();
       nextPlayers.push(p);
     }
     players = nextPlayers;
+    if (anyHotbarDirty) buildWeaponHotbar();
     if (shopOpen) renderShop();
 
     const activeUids = new Set();
@@ -2852,6 +2853,8 @@
       const ammoEl = slots[i].querySelector('.ws-ammo');
       if (ammoEl && st.unlocked) ammoEl.textContent = `${st.mag} / ${st.reserve === Infinity ? '∞' : st.reserve}`;
     }
+
+    if (shopOpen) renderShop();
   }
 
   function requestBuy(category, id) {
@@ -2864,87 +2867,130 @@
     }
   }
 
-  function renderShop() {
-    const me = getMyPlayer();
-    if (!me) return;
-    dom.shopScrapCount.textContent = me.scrap;
-    dom.shopSubText.textContent = isOnline()
-      ? 'Online Co-op: Mağaza açıkken oyun devam eder — takım arkadaşların seni korusun!'
-      : 'Oyun duraklatıldı — Hurdalarınla silah, mühimmat ve geliştirme al.';
+  let shopRefs = null;
+
+  const SHOP_SUPPLIES = [
+    { id: 'medkit', title: 'İlk Yardım Kiti', desc: 'Canını +50 yeniler.', cost: 45, canBuy: (me) => me.hp < me.maxHp, fullLabel: 'Can Dolu' },
+    { id: 'grenade', title: 'El Bombası (+2)', desc: 'G ile fırlatılır, geniş alanda patlar.', cost: 55, canBuy: (me) => me.grenades < 6, fullLabel: 'Maks (6)' },
+    { id: 'molotov', title: 'Molotof Kokteyli (+2)', desc: 'F ile atılır; yerde 6.8 sn yanan ateş havuzu açar!', cost: 60, canBuy: (me) => me.molotovs < 5, fullLabel: 'Maks (5)' },
+    { id: 'mine', title: 'Kara Mayını (+2)', desc: 'Q ile kapı önüne kur! Zombi basınca patlar.', cost: 50, canBuy: (me) => me.mines < 6, fullLabel: 'Maks (6)' },
+    { id: 'turret', title: 'Otomatik Taret (+1)', desc: 'T ile eve kur! Zombileri otomatik vurur.', cost: 135, canBuy: (me) => me.turretKits < 3, fullLabel: 'Maks (3)' },
+    { id: 'repairAll', title: 'Tüm Barikatları Onar', desc: 'Evin 6 pencere ve kapısını anında tam barikatlar!', cost: 75, canBuy: () => map.entries.some(e => e.planks < e.maxPlanks), fullLabel: 'Hepsi Sağlam' },
+  ];
+
+  function ensureShopBuilt() {
+    if (shopRefs) return;
+    shopRefs = { weapons: {}, supplies: {}, upgrades: {} };
 
     dom.shopWeapons.innerHTML = '';
     for (const id of window.WEAPON_ORDER) {
       const def = window.WEAPONS_DATA[id];
-      const st = me.weapons[id];
       const card = document.createElement('div');
       card.className = 'shop-item';
-      let btnText = '', disabled = false, btnCls = 'shop-buy-btn';
-      if (!st.unlocked) { btnText = `Satın Al (${def.cost} ⚙)`; disabled = me.scrap < def.cost; }
-      else if (def.reserveMax === Infinity) { btnText = 'Sahipsin (Sınırsız)'; disabled = true; btnCls += ' owned'; }
-      else if (st.reserve >= def.reserveMax) { btnText = 'Mermi Dolu'; disabled = true; btnCls += ' owned'; }
-      else { btnText = `+${def.ammoPack} Mermi (${def.ammoCost} ⚙)`; disabled = me.scrap < def.ammoCost; }
-
       card.innerHTML = `
         <div>
           <div class="shop-item-top">
             <span class="shop-item-title">[${def.slot}] ${def.name}</span>
-            ${st.unlocked ? `<span class="shop-item-lvl">${st.mag}/${st.reserve === Infinity ? '∞' : st.reserve}</span>` : ''}
+            <span class="shop-item-lvl hidden"></span>
           </div>
           <p class="shop-item-desc">${def.desc}</p>
         </div>
-        <button class="${btnCls}" ${disabled ? 'disabled' : ''}>${btnText}</button>
+        <button class="shop-buy-btn" type="button"></button>
       `;
-      card.querySelector('button').addEventListener('click', () => requestBuy('weapon', id));
+      const btn = card.querySelector('button');
+      const lvl = card.querySelector('.shop-item-lvl');
+      btn.addEventListener('click', () => requestBuy('weapon', id));
       dom.shopWeapons.appendChild(card);
+      shopRefs.weapons[id] = { btn, lvl };
     }
 
-    const supplies = [
-      { id: 'medkit', title: 'İlk Yardım Kiti', desc: 'Canını +50 yeniler.', cost: 45, canBuy: () => me.hp < me.maxHp, fullLabel: 'Can Dolu' },
-      { id: 'grenade', title: 'El Bombası (+2)', desc: 'G ile fırlatılır, geniş alanda patlar.', cost: 55, canBuy: () => me.grenades < 6, fullLabel: 'Maks (6)' },
-      { id: 'molotov', title: 'Molotof Kokteyli (+2)', desc: 'F ile atılır; yerde 6.8 sn yanan ateş havuzu açar!', cost: 60, canBuy: () => me.molotovs < 5, fullLabel: 'Maks (5)' },
-      { id: 'mine', title: 'Kara Mayını (+2)', desc: 'Q ile kapı önüne kur! Zombi basınca patlar.', cost: 50, canBuy: () => me.mines < 6, fullLabel: 'Maks (6)' },
-      { id: 'turret', title: 'Otomatik Taret (+1)', desc: 'T ile eve kur! Zombileri otomatik vurur.', cost: 135, canBuy: () => me.turretKits < 3, fullLabel: 'Maks (3)' },
-      { id: 'repairAll', title: 'Tüm Barikatları Onar', desc: 'Evin 6 pencere ve kapısını anında tam barikatlar!', cost: 75, canBuy: () => map.entries.some(e => e.planks < e.maxPlanks), fullLabel: 'Hepsi Sağlam' },
-    ];
     dom.shopSupplies.innerHTML = '';
-    for (const sup of supplies) {
+    for (const sup of SHOP_SUPPLIES) {
       const card = document.createElement('div');
       card.className = 'shop-item';
-      const can = sup.canBuy();
       card.innerHTML = `
         <div>
           <div class="shop-item-top"><span class="shop-item-title">${sup.title}</span></div>
           <p class="shop-item-desc">${sup.desc}</p>
         </div>
-        <button class="shop-buy-btn${!can ? ' owned' : ''}" ${!can || me.scrap < sup.cost ? 'disabled' : ''}>
-          ${can ? `Satın Al (${sup.cost} ⚙)` : sup.fullLabel}
-        </button>
+        <button class="shop-buy-btn" type="button"></button>
       `;
-      card.querySelector('button').addEventListener('click', () => requestBuy('supply', sup.id));
+      const btn = card.querySelector('button');
+      btn.addEventListener('click', () => requestBuy('supply', sup.id));
       dom.shopSupplies.appendChild(card);
+      shopRefs.supplies[sup.id] = { btn };
     }
 
     dom.shopUpgrades.innerHTML = '';
     for (const up of window.UPGRADES_CATALOG) {
-      const lvl = me.upgrades[up.id] || 0;
-      const maxed = lvl >= up.maxLevel;
-      const cost = up.baseCost + lvl * up.stepCost;
       const card = document.createElement('div');
       card.className = 'shop-item';
       card.innerHTML = `
         <div>
           <div class="shop-item-top">
             <span class="shop-item-title">${up.name}</span>
-            <span class="shop-item-lvl">Sv. ${lvl}/${up.maxLevel}</span>
+            <span class="shop-item-lvl"></span>
           </div>
           <p class="shop-item-desc">${up.desc}</p>
         </div>
-        <button class="shop-buy-btn${maxed ? ' owned' : ''}" ${maxed || me.scrap < cost ? 'disabled' : ''}>
-          ${maxed ? 'MAKS SEVİYE' : `Yükselt (${cost} ⚙)`}
-        </button>
+        <button class="shop-buy-btn" type="button"></button>
       `;
-      card.querySelector('button').addEventListener('click', () => requestBuy('upgrade', up.id));
+      const btn = card.querySelector('button');
+      const lvl = card.querySelector('.shop-item-lvl');
+      btn.addEventListener('click', () => requestBuy('upgrade', up.id));
       dom.shopUpgrades.appendChild(card);
+      shopRefs.upgrades[up.id] = { btn, lvl };
+    }
+  }
+
+  function renderShop() {
+    const me = getMyPlayer();
+    if (!me) return;
+    ensureShopBuilt();
+
+    dom.shopScrapCount.textContent = me.scrap;
+    dom.shopSubText.textContent = isOnline()
+      ? 'Online Co-op: Mağaza açıkken oyun devam eder — takım arkadaşların seni korusun!'
+      : 'Oyun duraklatıldı — Hurdalarınla silah, mühimmat ve geliştirme al.';
+
+    for (const id of window.WEAPON_ORDER) {
+      const def = window.WEAPONS_DATA[id];
+      const st = me.weapons[id];
+      const ref = shopRefs.weapons[id];
+      let btnText = '', disabled = false, owned = false;
+      if (!st.unlocked) { btnText = `Satın Al (${def.cost} ⚙)`; disabled = me.scrap < def.cost; }
+      else if (def.reserveMax === Infinity) { btnText = 'Sahipsin (Sınırsız)'; disabled = true; owned = true; }
+      else if (st.reserve >= def.reserveMax) { btnText = 'Mermi Dolu'; disabled = true; owned = true; }
+      else { btnText = `+${def.ammoPack} Mermi (${def.ammoCost} ⚙)`; disabled = me.scrap < def.ammoCost; }
+
+      if (st.unlocked) {
+        ref.lvl.classList.remove('hidden');
+        ref.lvl.textContent = `${st.mag}/${st.reserve === Infinity ? '∞' : st.reserve}`;
+      } else {
+        ref.lvl.classList.add('hidden');
+      }
+      ref.btn.textContent = btnText;
+      ref.btn.disabled = disabled;
+      ref.btn.classList.toggle('owned', owned);
+    }
+
+    for (const sup of SHOP_SUPPLIES) {
+      const ref = shopRefs.supplies[sup.id];
+      const can = sup.canBuy(me);
+      ref.btn.textContent = can ? `Satın Al (${sup.cost} ⚙)` : sup.fullLabel;
+      ref.btn.disabled = !can || me.scrap < sup.cost;
+      ref.btn.classList.toggle('owned', !can);
+    }
+
+    for (const up of window.UPGRADES_CATALOG) {
+      const ref = shopRefs.upgrades[up.id];
+      const lvl = me.upgrades[up.id] || 0;
+      const maxed = lvl >= up.maxLevel;
+      const cost = up.baseCost + lvl * up.stepCost;
+      ref.lvl.textContent = `Sv. ${lvl}/${up.maxLevel}`;
+      ref.btn.textContent = maxed ? 'MAKS SEVİYE' : `Yükselt (${cost} ⚙)`;
+      ref.btn.disabled = maxed || me.scrap < cost;
+      ref.btn.classList.toggle('owned', maxed);
     }
   }
 
@@ -3109,7 +3155,12 @@
     else if (msg.act === 'mine') placeMineFor(p);
     else if (msg.act === 'turret') deployTurretFor(p);
     else if (msg.act === 'ping') addPingMarker(msg.wx, msg.wy, p.name, p.colorIdx, true);
-    else if (msg.act === 'buy') processShopBuy(p, msg.cat, msg.id);
+    else if (msg.act === 'buy') {
+      if (processShopBuy(p, msg.cat, msg.id)) {
+        Net.sendTo(peerId, buildStatePacket());
+        if (fxQueue.length > 0) { Net.broadcast({ t: 'fx', list: fxQueue }); fxQueue = []; }
+      }
+    }
     else if (msg.act === 'skipWave' && intermission) startWave(wave + 1);
   });
 

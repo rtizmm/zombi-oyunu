@@ -260,7 +260,7 @@ class NetManager {
       }, 11000);
 
       peer.on('open', () => {
-        const conn = peer.connect(this._peerIdForCode(cleanCode), { reliable: false });
+        const conn = peer.connect(this._peerIdForCode(cleanCode), { reliable: true });
         this.hostConn = conn;
 
         conn.on('open', () => {
