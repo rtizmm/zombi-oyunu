@@ -183,8 +183,13 @@ class SafehouseMap {
     }
   }
 
-  // Weighted Dijkstra flow field toward player position so zombies route smartly
-  updateFlowField(targetX, targetY) {
+  // Weighted multi-source Dijkstra flow field toward all standing players (supports solo + 2-4p co-op!)
+  updateFlowField(targetsOrX, targetY) {
+    const targets = Array.isArray(targetsOrX)
+      ? targetsOrX
+      : [{ x: targetsOrX, y: targetY }];
+    if (targets.length === 0) return;
+
     const cols = this.cols;
     const rows = this.rows;
     const ts = this.tileSize;
@@ -209,14 +214,20 @@ class SafehouseMap {
       }
     }
 
-    const tc = Math.max(0, Math.min(cols - 1, Math.floor(targetX / ts)));
-    const tr = Math.max(0, Math.min(rows - 1, Math.floor(targetY / ts)));
-    const startIdx = tr * cols + tc;
-    dist[startIdx] = 0;
+    // Simple binary min-heap for fast multi-source Dijkstra (~0.15ms on 42x29 grid)
+    const heapIdx = [];
+    const heapDist = [];
 
-    // Simple binary min-heap for fast Dijkstra (~0.15ms on 42x29 grid)
-    const heapIdx = [startIdx];
-    const heapDist = [0];
+    for (const tgt of targets) {
+      const tc = Math.max(0, Math.min(cols - 1, Math.floor(tgt.x / ts)));
+      const tr = Math.max(0, Math.min(rows - 1, Math.floor(tgt.y / ts)));
+      const startIdx = tr * cols + tc;
+      if (dist[startIdx] !== 0) {
+        dist[startIdx] = 0;
+        heapIdx.push(startIdx);
+        heapDist.push(0);
+      }
+    }
 
     const push = (idx, d) => {
       heapIdx.push(idx);

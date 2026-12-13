@@ -60,9 +60,12 @@ window.ZOMBIE_TYPES = {
   }
 };
 
+let NEXT_ZOMBIE_UID = 1;
+
 class Zombie {
-  constructor(type, x, y, waveScale = 1) {
+  constructor(type, x, y, waveScale = 1, uid = null) {
     const cfg = window.ZOMBIE_TYPES[type] || window.ZOMBIE_TYPES.walker;
+    this.uid = uid != null ? uid : NEXT_ZOMBIE_UID++;
     this.type = type;
     this.x = x;
     this.y = y;

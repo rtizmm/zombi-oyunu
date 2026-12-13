@@ -1,0 +1,398 @@
+// WebRTC P2P Online Co-op Networking Layer (PeerJS — works on GitHub Pages with zero backend!)
+class NetManager {
+  constructor() {
+    this.mode = 'solo'; // 'solo' | 'host' | 'client'
+    this.peer = null;
+    this.roomCode = '';
+    this.myId = 'local';
+    this.myName = this._loadName();
+    this.connections = new Map(); // host: peerId -> DataConnection
+    this.hostConn = null;         // client: DataConnection to host
+    this.lobbyPlayers = [];       // [{ id, name, colorIdx, isHost }]
+    this.connected = false;
+    this.pingMs = 0;
+    this._pingInterval = null;
+    this._callbacks = {};
+  }
+
+  _loadName() {
+    try {
+      const n = localStorage.getItem('siginak_player_name');
+      if (n && n.trim()) return n.trim().slice(0, 14);
+    } catch (_) {}
+    return 'HayattaKalan' + Math.floor(10 + Math.random() * 89);
+  }
+
+  setName(name) {
+    const clean = (name || '').trim().slice(0, 14) || 'Oyuncu';
+    this.myName = clean;
+    try { localStorage.setItem('siginak_player_name', clean); } catch (_) {}
+  }
+
+  on(event, fn) {
+    this._callbacks[event] = fn;
+  }
+
+  _emit(event, ...args) {
+    if (this._callbacks[event]) this._callbacks[event](...args);
+  }
+
+  _peerIdForCode(code) {
+    return `siginak-zombi-v1-${String(code).trim().toUpperCase()}`;
+  }
+
+  _randomCode() {
+    return String(1000 + Math.floor(Math.random() * 9000));
+  }
+
+  _peerConfig() {
+    return {
+      debug: 0,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' },
+        ],
+      },
+    };
+  }
+
+  async _ensurePeerJS() {
+    if (typeof window.Peer !== 'undefined') return true;
+    const urls = [
+      'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
+      'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
+    ];
+    for (const url of urls) {
+      try {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = url;
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('Script load failed'));
+          document.head.appendChild(s);
+        });
+        if (typeof window.Peer !== 'undefined') return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  disconnect() {
+    if (this._pingInterval) {
+      clearInterval(this._pingInterval);
+      this._pingInterval = null;
+    }
+    for (const conn of this.connections.values()) {
+      try { conn.close(); } catch (_) {}
+    }
+    this.connections.clear();
+    if (this.hostConn) {
+      try { this.hostConn.close(); } catch (_) {}
+      this.hostConn = null;
+    }
+    if (this.peer) {
+      try { this.peer.destroy(); } catch (_) {}
+      this.peer = null;
+    }
+    this.mode = 'solo';
+    this.roomCode = '';
+    this.myId = 'local';
+    this.lobbyPlayers = [];
+    this.connected = false;
+    this.pingMs = 0;
+  }
+
+  async hostRoom(name, retries = 3) {
+    this.disconnect();
+    this.setName(name);
+    this._emit('status', 'Ağ motoru başlatılıyor...', 'info');
+
+    const ok = await this._ensurePeerJS();
+    if (!ok) {
+      this._emit('status', 'PeerJS yüklenemedi. İnternet bağlantını kontrol et.', 'error');
+      return false;
+    }
+
+    const code = this._randomCode();
+    const peerId = this._peerIdForCode(code);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const peer = new window.Peer(peerId, this._peerConfig());
+      this.peer = peer;
+
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.disconnect();
+          this._emit('status', 'Sunucuya bağlanma zaman aşımına uğradı. Tekrar dene.', 'error');
+          resolve(false);
+        }
+      }, 10000);
+
+      peer.on('open', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        this.mode = 'host';
+        this.roomCode = code;
+        this.myId = 'host';
+        this.connected = true;
+        this.lobbyPlayers = [{ id: 'host', name: this.myName, colorIdx: 0, isHost: true }];
+        this._emit('status', `Oda hazır! Kodu arkadaşlarınla paylaş: ${code}`, 'ok');
+        this._emit('lobby', this.lobbyPlayers, code, true);
+        resolve(true);
+      });
+
+      peer.on('connection', (conn) => {
+        this._handleIncomingGuest(conn);
+      });
+
+      peer.on('error', (err) => {
+        if (!settled) {
+          clearTimeout(timeout);
+          settled = true;
+          if (err && err.type === 'unavailable-id' && retries > 0) {
+            this.hostRoom(name, retries - 1).then(resolve);
+          } else {
+            this.disconnect();
+            this._emit('status', `Bağlantı hatası: ${err.type || err.message}`, 'error');
+            resolve(false);
+          }
+        }
+      });
+    });
+  }
+
+  _handleIncomingGuest(conn) {
+    conn.on('open', () => {
+      if (this.lobbyPlayers.length >= 4) {
+        conn.send({ t: 'reject', reason: 'Oda dolu (maksimum 4 oyuncu).' });
+        setTimeout(() => conn.close(), 200);
+        return;
+      }
+      this.connections.set(conn.peer, conn);
+    });
+
+    conn.on('data', (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'hello') {
+        if (this.lobbyPlayers.length >= 4) {
+          conn.send({ t: 'reject', reason: 'Oda dolu (maksimum 4 oyuncu).' });
+          setTimeout(() => conn.close(), 200);
+          return;
+        }
+        const usedColors = new Set(this.lobbyPlayers.map(p => p.colorIdx));
+        let colorIdx = 1;
+        for (let i = 0; i < 4; i++) {
+          if (!usedColors.has(i)) { colorIdx = i; break; }
+        }
+        const guestName = String(msg.name || 'Oyuncu').trim().slice(0, 14) || 'Oyuncu';
+        const info = { id: conn.peer, name: guestName, colorIdx, isHost: false };
+        this.lobbyPlayers.push(info);
+        conn.send({ t: 'welcome', id: conn.peer, roomCode: this.roomCode, lobby: this.lobbyPlayers });
+        this.broadcast({ t: 'lobby', lobby: this.lobbyPlayers });
+        this._emit('lobby', this.lobbyPlayers, this.roomCode, true);
+        this._emit('playerJoin', info, conn);
+      } else if (msg.t === 'ping') {
+        conn.send({ t: 'pong', ts: msg.ts });
+      } else if (msg.t === 'input') {
+        this._emit('clientInput', conn.peer, msg);
+      } else if (msg.t === 'action') {
+        this._emit('clientAction', conn.peer, msg);
+      } else if (msg.t === 'chat') {
+        const sender = this.lobbyPlayers.find(p => p.id === conn.peer);
+        const text = String(msg.text || '').trim().slice(0, 90);
+        if (sender && text) {
+          const pkt = { t: 'chat', name: sender.name, colorIdx: sender.colorIdx, text };
+          this.broadcast(pkt);
+          this._emit('chat', pkt);
+        }
+      }
+    });
+
+    const cleanup = () => {
+      if (!this.connections.has(conn.peer)) return;
+      this.connections.delete(conn.peer);
+      const removed = this.lobbyPlayers.find(p => p.id === conn.peer);
+      this.lobbyPlayers = this.lobbyPlayers.filter(p => p.id !== conn.peer);
+      this.broadcast({ t: 'lobby', lobby: this.lobbyPlayers });
+      this._emit('lobby', this.lobbyPlayers, this.roomCode, true);
+      if (removed) this._emit('playerLeave', removed);
+    };
+
+    conn.on('close', cleanup);
+    conn.on('error', cleanup);
+  }
+
+  async joinRoom(code, name) {
+    const cleanCode = String(code || '').replace(/[^0-9A-Za-z]/g, '').trim().toUpperCase();
+    if (!cleanCode) {
+      this._emit('status', 'Lütfen geçerli bir oda kodu gir.', 'error');
+      return false;
+    }
+    this.disconnect();
+    this.setName(name);
+    this._emit('status', `Oda ${cleanCode} aranıyor...`, 'info');
+
+    const ok = await this._ensurePeerJS();
+    if (!ok) {
+      this._emit('status', 'PeerJS yüklenemedi. İnternet bağlantını kontrol et.', 'error');
+      return false;
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const peer = new window.Peer(undefined, this._peerConfig());
+      this.peer = peer;
+
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.disconnect();
+          this._emit('status', `Oda ${cleanCode} bulunamadı veya yanıt vermedi.`, 'error');
+          resolve(false);
+        }
+      }, 11000);
+
+      peer.on('open', () => {
+        const conn = peer.connect(this._peerIdForCode(cleanCode), { reliable: false });
+        this.hostConn = conn;
+
+        conn.on('open', () => {
+          conn.send({ t: 'hello', name: this.myName });
+        });
+
+        conn.on('data', (msg) => {
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.t === 'reject') {
+            clearTimeout(timeout);
+            if (!settled) { settled = true; resolve(false); }
+            this.disconnect();
+            this._emit('status', msg.reason || 'Odaya katılım reddedildi.', 'error');
+            return;
+          }
+          if (msg.t === 'welcome') {
+            clearTimeout(timeout);
+            this.mode = 'client';
+            this.roomCode = msg.roomCode || cleanCode;
+            this.myId = msg.id;
+            this.connected = true;
+            this.lobbyPlayers = msg.lobby || [];
+            this._emit('status', `Oda ${this.roomCode} bağlantısı kuruldu!`, 'ok');
+            this._emit('lobby', this.lobbyPlayers, this.roomCode, false);
+            this._startPingLoop();
+            if (!settled) { settled = true; resolve(true); }
+            return;
+          }
+          if (msg.t === 'pong') {
+            this.pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
+            return;
+          }
+          if (msg.t === 'lobby') {
+            this.lobbyPlayers = msg.lobby || [];
+            this._emit('lobby', this.lobbyPlayers, this.roomCode, false);
+          } else if (msg.t === 'start') {
+            this._emit('gameStart', msg);
+          } else if (msg.t === 'state') {
+            this._emit('state', msg);
+          } else if (msg.t === 'fx') {
+            this._emit('fx', msg.list || []);
+          } else if (msg.t === 'chat') {
+            this._emit('chat', msg);
+          } else if (msg.t === 'gameover') {
+            this._emit('gameover', msg);
+          } else if (msg.t === 'restart') {
+            this._emit('restart', msg);
+          }
+        });
+
+        conn.on('close', () => {
+          if (this.mode === 'client') {
+            this.disconnect();
+            this._emit('hostDisconnected');
+          }
+        });
+
+        conn.on('error', () => {
+          if (!settled) {
+            clearTimeout(timeout);
+            settled = true;
+            this.disconnect();
+            this._emit('status', `Oda ${cleanCode} bağlantısı kurulamadı.`, 'error');
+            resolve(false);
+          }
+        });
+      });
+
+      peer.on('error', (err) => {
+        if (!settled) {
+          clearTimeout(timeout);
+          settled = true;
+          this.disconnect();
+          const msg = err && err.type === 'peer-unavailable'
+            ? `Oda ${cleanCode} bulunamadı. Kodu kontrol et!`
+            : `Ağ hatası: ${err.type || err.message}`;
+          this._emit('status', msg, 'error');
+          resolve(false);
+        }
+      });
+    });
+  }
+
+  _startPingLoop() {
+    if (this._pingInterval) clearInterval(this._pingInterval);
+    this._pingInterval = setInterval(() => {
+      if (this.hostConn && this.hostConn.open) {
+        this.hostConn.send({ t: 'ping', ts: performance.now() });
+      }
+    }, 2500);
+  }
+
+  broadcast(packet) {
+    if (this.mode !== 'host') return;
+    for (const conn of this.connections.values()) {
+      if (conn.open) {
+        try { conn.send(packet); } catch (_) {}
+      }
+    }
+  }
+
+  sendTo(peerId, packet) {
+    const conn = this.connections.get(peerId);
+    if (conn && conn.open) {
+      try { conn.send(packet); } catch (_) {}
+    }
+  }
+
+  sendToHost(packet) {
+    if (this.mode === 'client' && this.hostConn && this.hostConn.open) {
+      try { this.hostConn.send(packet); } catch (_) {}
+    }
+  }
+
+  sendChat(text) {
+    const clean = String(text || '').trim().slice(0, 90);
+    if (!clean) return;
+    if (this.mode === 'host') {
+      const pkt = { t: 'chat', name: this.myName, colorIdx: 0, text: clean };
+      this.broadcast(pkt);
+      this._emit('chat', pkt);
+    } else if (this.mode === 'client') {
+      this.sendToHost({ t: 'chat', text: clean });
+    }
+  }
+}
+
+window.PLAYER_COLORS = [
+  { fill: '#2563eb', stroke: '#1e3a8a', tag: '#60a5fa', label: 'Mavi' },
+  { fill: '#10b981', stroke: '#065f46', tag: '#34d399', label: 'Yeşil' },
+  { fill: '#f59e0b', stroke: '#92400e', tag: '#fbbf24', label: 'Turuncu' },
+  { fill: '#a855f7', stroke: '#581c87', tag: '#c084fc', label: 'Mor' },
+];
+
+window.Net = new NetManager();

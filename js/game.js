@@ -1,13 +1,16 @@
-// SIĞINAK: Ölü Gecesi — Core 2D Top-Down Zombie Safehouse Defense Engine
+// SIĞINAK: Ölü Gecesi — Solo & 2-4P Online Co-op 2D Safehouse Survival Engine
 (() => {
   const canvas = document.getElementById('gameCanvas');
   const ctx = canvas.getContext('2d');
-
-  // Offscreen lighting canvas (half-res for silky 60fps)
   const lightCanvas = document.createElement('canvas');
   const lightCtx = lightCanvas.getContext('2d');
 
-  // DOM references
+  const Net = window.Net;
+  const COLORS = window.PLAYER_COLORS;
+  const Z_TYPE_LIST = ['walker', 'runner', 'brute', 'exploder'];
+  const PICKUP_LIST = ['medkit', 'ammo', 'scrap', 'doubleDmg', 'frenzy'];
+
+  // DOM References
   const dom = {
     hud: document.getElementById('hud'),
     vignette: document.getElementById('damage-vignette'),
@@ -19,17 +22,28 @@
     scoreCount: document.getElementById('score-count'),
     waveNumber: document.getElementById('wave-number'),
     zombiesLeft: document.getElementById('zombies-left'),
-    waveStatusText: document.getElementById('wave-status-text'),
     barricadeSummary: document.getElementById('barricade-summary'),
     activeBuffBadge: document.getElementById('active-buff-badge'),
     activeBuffText: document.getElementById('active-buff-text'),
+    squadPanel: document.getElementById('squad-panel'),
+    squadList: document.getElementById('squad-list'),
+    hudPing: document.getElementById('hud-ping'),
+    btnRoomCopy: document.getElementById('btn-room-copy'),
+    hudRoomCode: document.getElementById('hud-room-code'),
     waveBanner: document.getElementById('wave-banner'),
     waveBannerTitle: document.getElementById('wave-banner-title'),
     waveBannerSub: document.getElementById('wave-banner-sub'),
+    downedBanner: document.getElementById('downed-banner'),
+    downedSub: document.getElementById('downed-sub'),
     contextPrompt: document.getElementById('context-prompt'),
     contextPromptText: document.getElementById('context-prompt-text'),
     intermissionBar: document.getElementById('intermission-bar'),
     intermissionTimer: document.getElementById('intermission-timer'),
+    chatBox: document.getElementById('chat-box'),
+    chatMessages: document.getElementById('chat-messages'),
+    chatForm: document.getElementById('chat-form'),
+    chatInput: document.getElementById('chat-input'),
+    chatHint: document.getElementById('chat-hint'),
     weaponHotbar: document.getElementById('weapon-hotbar'),
     activeWeaponName: document.getElementById('active-weapon-name'),
     ammoMag: document.getElementById('ammo-mag'),
@@ -41,22 +55,49 @@
     slotGrenade: document.getElementById('slot-grenade'),
     slotTurret: document.getElementById('slot-turret'),
     cdMelee: document.getElementById('cd-melee'),
+    // Screens
     startScreen: document.getElementById('start-screen'),
     startHighscore: document.getElementById('start-highscore'),
+    lobbyScreen: document.getElementById('lobby-screen'),
+    inputPlayerName: document.getElementById('input-player-name'),
+    inputRoomCode: document.getElementById('input-room-code'),
+    lobbyStatus: document.getElementById('lobby-status'),
+    lobbySetup: document.getElementById('lobby-setup'),
+    lobbyRoom: document.getElementById('lobby-room'),
+    lobbyRoomCode: document.getElementById('lobby-room-code'),
+    lobbyPlayerCount: document.getElementById('lobby-player-count'),
+    lobbyPlayerList: document.getElementById('lobby-player-list'),
+    btnLobbyStart: document.getElementById('btn-lobby-start'),
+    lobbyGuestWait: document.getElementById('lobby-guest-wait'),
     shopScreen: document.getElementById('shop-screen'),
+    shopSubText: document.getElementById('shop-sub-text'),
     shopScrapCount: document.getElementById('shop-scrap-count'),
     shopWeapons: document.getElementById('shop-weapons'),
     shopSupplies: document.getElementById('shop-supplies'),
     shopUpgrades: document.getElementById('shop-upgrades'),
     pauseScreen: document.getElementById('pause-screen'),
+    pauseTitle: document.getElementById('pause-title'),
     gameoverScreen: document.getElementById('gameover-screen'),
+    goTitle: document.getElementById('go-title'),
     goWave: document.getElementById('go-wave'),
     goKills: document.getElementById('go-kills'),
     goScore: document.getElementById('go-score'),
     goBest: document.getElementById('go-best'),
+    goScoreboard: document.getElementById('go-scoreboard'),
+    goGuestWait: document.getElementById('go-guest-wait'),
+    // Buttons
     btnStart: document.getElementById('btn-start'),
+    btnOnlineOpen: document.getElementById('btn-online-open'),
+    btnLobbyBack: document.getElementById('btn-lobby-back'),
+    btnCreateRoom: document.getElementById('btn-create-room'),
+    btnJoinRoom: document.getElementById('btn-join-room'),
+    btnCopyCode: document.getElementById('btn-copy-code'),
+    btnCopyLink: document.getElementById('btn-copy-link'),
+    btnLobbyLeave: document.getElementById('btn-lobby-leave'),
     btnRestart: document.getElementById('btn-restart'),
     btnRestartPause: document.getElementById('btn-restart-pause'),
+    btnBackMenu: document.getElementById('btn-back-menu'),
+    btnGoMenu: document.getElementById('btn-go-menu'),
     btnResume: document.getElementById('btn-resume'),
     btnPause: document.getElementById('btn-pause'),
     btnPauseShop: document.getElementById('btn-pause-shop'),
@@ -67,7 +108,7 @@
     btnMute: document.getElementById('btn-mute'),
   };
 
-  // Rain streaks (exterior ambiance)
+  // Rain streaks
   const rainDrops = Array.from({ length: 110 }, () => ({
     x: Math.random() * 1680,
     y: Math.random() * 1160,
@@ -75,9 +116,11 @@
     speed: 480 + Math.random() * 240,
   }));
 
-  // Game State
+  // World & State
   const map = new window.SafehouseMap();
-  let state = 'menu'; // 'menu', 'playing', 'shop', 'paused', 'gameover'
+  let state = 'menu'; // 'menu' | 'lobby' | 'playing' | 'paused' | 'gameover'
+  let shopOpen = false;
+  let chatTyping = false;
   let gameTime = 0;
   let lastFrame = performance.now();
 
@@ -85,7 +128,9 @@
   let mouse = { screenX: 0, screenY: 0, worldX: 840, worldY: 580, down: false };
   const keys = {};
 
-  let player = null;
+  // Entities
+  let players = [];
+  let myPlayerId = 'local';
   let zombies = [];
   let bullets = [];
   let particles = [];
@@ -98,10 +143,15 @@
   let pickups = [];
   let dynamicLights = [];
 
+  // Client interpolation state
+  let clientZombiesByUid = new Map();
+  let clientBullets = [];
+  let clientRemainingZombies = 0;
+
+  // Match stats
   let wave = 1;
-  let score = 0;
-  let kills = 0;
-  let scrap = 60;
+  let teamScore = 0;
+  let teamKills = 0;
   let spawnQueue = [];
   let spawnTimer = 0;
   let intermission = false;
@@ -109,11 +159,27 @@
   let flowTimer = 0;
   let bannerTimer = 0;
   let hurtFlashTimer = 0;
-  let repairCooldown = 0;
   let crosshairSpread = 0;
+  let maxBarricadeLevel = 0;
 
-  let upgrades = {};
+  // Networking sync timers & batched FX queue (Host -> Clients)
+  let netStateTimer = 0;
+  let netInputTimer = 0;
+  let fxQueue = [];
+
   let highScore = { score: 0, wave: 0 };
+
+  function isOnline() {
+    return Net.mode === 'host' || Net.mode === 'client';
+  }
+
+  function isAuthority() {
+    return Net.mode === 'solo' || Net.mode === 'host';
+  }
+
+  function getMyPlayer() {
+    return players.find(p => p.id === myPlayerId) || players[0] || null;
+  }
 
   function loadHighScore() {
     try {
@@ -124,36 +190,52 @@
   }
 
   function saveHighScore() {
-    if (score > highScore.score) {
-      highScore = { score, wave };
-      try {
-        localStorage.setItem('siginak_highscore', JSON.stringify(highScore));
-      } catch (_) {}
+    if (teamScore > highScore.score) {
+      highScore = { score: teamScore, wave };
+      try { localStorage.setItem('siginak_highscore', JSON.stringify(highScore)); } catch (_) {}
     }
     dom.startHighscore.textContent = `En Yüksek Skor: ${highScore.score} (Dalga ${highScore.wave})`;
   }
 
-  function createPlayer() {
+  function spawnSpotForIndex(idx) {
+    const spots = [
+      { x: 880, y: 610 },
+      { x: 940, y: 610 },
+      { x: 880, y: 670 },
+      { x: 940, y: 670 },
+    ];
+    return spots[idx % spots.length];
+  }
+
+  function createPlayer(id, name, colorIdx) {
     const weaponState = {};
-    for (const id of window.WEAPON_ORDER) {
-      const w = window.WEAPONS_DATA[id];
-      weaponState[id] = {
-        unlocked: id === 'pistol',
+    for (const wid of window.WEAPON_ORDER) {
+      const w = window.WEAPONS_DATA[wid];
+      weaponState[wid] = {
+        unlocked: wid === 'pistol',
         mag: w.magSize,
         reserve: w.reserveMax === Infinity ? Infinity : Math.round(w.reserveMax * 0.65),
       };
     }
-
+    const sp = spawnSpotForIndex(colorIdx);
     return {
-      x: 880,
-      y: 620,
-      vx: 0,
-      vy: 0,
+      id,
+      name: name || 'Oyuncu',
+      colorIdx: colorIdx % COLORS.length,
+      x: sp.x,
+      y: sp.y,
+      tx: sp.x,
+      ty: sp.y,
       radius: 15,
       angle: 0,
+      tAngle: 0,
       hp: 100,
       maxHp: 100,
       invuln: 0,
+      downed: false,
+      dead: false,
+      bleedTimer: 0,
+      reviveProg: 0,
       // Dash
       dashTimer: 0,
       dashCd: 0,
@@ -164,6 +246,7 @@
       // Combat
       weaponId: 'pistol',
       weapons: weaponState,
+      upgrades: { damage: 0, reload: 0, maxHp: 0, speed: 0, barricade: 0 },
       fireCd: 0,
       reloading: false,
       reloadTimer: 0,
@@ -171,126 +254,45 @@
       muzzleFlash: 0,
       meleeCd: 0,
       meleeMaxCd: 0.55,
+      repairCd: 0,
       grenades: 2,
       turretKits: 0,
+      // Economy & Stats
+      scrap: 65,
+      kills: 0,
+      score: 0,
       // Buffs
       doubleDmgTimer: 0,
       frenzyTimer: 0,
-      walkCycle: 0,
+      // Input snapshot (used for remote players on Host)
+      input: { w: false, a: false, s: false, d: false, e: false, down: false, angle: 0, wx: sp.x, wy: sp.y },
     };
   }
 
-  function resetGame() {
-    upgrades = { damage: 0, reload: 0, maxHp: 0, speed: 0, barricade: 0 };
-    map.clearDecals();
-    map.resetBarricades(0);
-    player = createPlayer();
-    zombies = [];
-    bullets = [];
-    particles = [];
-    shells = [];
-    floatTexts = [];
-    shockwaves = [];
-    slashArcs = [];
-    grenades = [];
-    turrets = [];
-    pickups = [];
-    dynamicLights = [];
-
-    wave = 1;
-    score = 0;
-    kills = 0;
-    scrap = 65;
-    intermission = false;
-    intermissionTimer = 0;
-    flowTimer = 0;
-    hurtFlashTimer = 0;
-    repairCooldown = 0;
-    camera.x = player.x;
-    camera.y = player.y;
-    camera.shake = 0;
-
-    map.updateFlowField(player.x, player.y);
-    buildWeaponHotbar();
-    startWave(1);
-    updateHUD();
-  }
-
-  function startWave(num) {
-    wave = num;
-    intermission = false;
-    dom.intermissionBar.classList.add('hidden');
-
-    const totalCount = 9 + num * 4 + Math.floor(num * num * 0.35);
-    spawnQueue = [];
-    for (let i = 0; i < totalCount; i++) {
-      const r = Math.random();
-      if (num >= 4 && r < Math.min(0.16, 0.06 + (num - 4) * 0.02)) {
-        spawnQueue.push('brute');
-      } else if (num >= 3 && r < 0.27) {
-        spawnQueue.push('exploder');
-      } else if (num >= 2 && r < 0.52) {
-        spawnQueue.push('runner');
-      } else {
-        spawnQueue.push('walker');
-      }
+  // FX Queue Helper (Host executes locally + queues for Clients!)
+  function queueFx(ev) {
+    if (Net.mode === 'host') {
+      fxQueue.push(ev);
     }
-    // Guarantee at least 1 Brute every wave from wave 4+
-    if (num >= 4 && !spawnQueue.includes('brute')) {
-      spawnQueue[Math.floor(spawnQueue.length / 2)] = 'brute';
+  }
+
+  function playSfx(name, arg) {
+    if (typeof window.SFX[name] === 'function') {
+      window.SFX[name](arg);
     }
-
-    spawnTimer = num === 1 ? 1.5 : 0.7;
-    const subtitles = [
-      'Pencereleri ve kapıları koru!',
-      'Koşucu zombiler yaklaşıyor!',
-      'Dikkat! Patlayıcı zombiler ortaya çıktı!',
-      'Zırhlı Devler barikatları parçalıyor!',
-      'Hayatta kal — tezgahı kullanmayı unutma!',
-    ];
-    showBanner(`DALGA ${num}`, subtitles[Math.min(num - 1, subtitles.length - 1)]);
-    window.SFX.waveStart();
+    queueFx({ k: 'sfx', n: name, a: arg });
   }
 
-  function showBanner(title, sub) {
-    dom.waveBannerTitle.textContent = title;
-    dom.waveBannerSub.textContent = sub;
-    dom.waveBanner.classList.remove('hidden');
-    bannerTimer = 2.6;
-  }
-
-  function spawnZombieFromQueue() {
-    if (spawnQueue.length === 0) return;
-    const type = spawnQueue.pop();
-    const edge = Math.floor(Math.random() * 4);
-    let x = 0, y = 0;
-    if (edge === 0) { // North
-      x = 180 + Math.random() * (map.width - 360);
-      y = 40 + Math.random() * 50;
-    } else if (edge === 1) { // South
-      x = 180 + Math.random() * (map.width - 360);
-      y = map.height - 40 - Math.random() * 50;
-    } else if (edge === 2) { // West
-      x = 40 + Math.random() * 50;
-      y = 140 + Math.random() * (map.height - 280);
-    } else { // East
-      x = map.width - 40 - Math.random() * 50;
-      y = 140 + Math.random() * (map.height - 280);
-    }
-    const waveScale = 1 + (wave - 1) * 0.14;
-    zombies.push(new window.Zombie(type, x, y, waveScale));
-  }
-
-  // Helpers
   function addShake(amount) {
     camera.shake = Math.min(22, camera.shake + amount);
   }
 
-  function addFloatText(x, y, text, color = '#fff', size = 14) {
+  function addFloatText(x, y, text, color = '#fff', size = 14, sync = true) {
     floatTexts.push({ x, y, vy: -46, text, color, size, life: 0.78, maxLife: 0.78 });
+    if (sync) queueFx({ k: 'ft', x: Math.round(x), y: Math.round(y), t: text, c: color, s: size });
   }
 
-  function spawnParticles(x, y, count, color, speedMin, speedMax, sizeMin, sizeMax, life = 0.45) {
+  function spawnParticles(x, y, count, color, speedMin, speedMax, sizeMin, sizeMax, life = 0.45, sync = true) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = speedMin + Math.random() * (speedMax - speedMin);
@@ -304,9 +306,10 @@
         maxLife: life,
       });
     }
+    if (sync) queueFx({ k: 'pt', x: Math.round(x), y: Math.round(y), n: Math.min(18, count), c: color, s1: speedMin, s2: speedMax, l: life });
   }
 
-  function spawnDirectionalSparks(x, y, angle, spread, count, color, speed = 220) {
+  function spawnDirectionalSparks(x, y, angle, spread, count, color, speed = 220, sync = true) {
     for (let i = 0; i < count; i++) {
       const a = angle + (Math.random() - 0.5) * spread;
       const sp = speed * (0.45 + Math.random() * 0.85);
@@ -320,9 +323,10 @@
         maxLife: 0.5,
       });
     }
+    if (sync) queueFx({ k: 'sp', x: Math.round(x), y: Math.round(y), a: Number(angle.toFixed(2)), n: count, c: color, s: speed });
   }
 
-  function spawnShell(x, y, angle, color) {
+  function spawnShell(x, y, angle, color, sync = true) {
     const ejectAngle = angle + Math.PI / 2 + (Math.random() - 0.5) * 0.6;
     const sp = 75 + Math.random() * 65;
     shells.push({
@@ -334,77 +338,238 @@
       color,
       life: 2.2,
     });
+    if (sync) queueFx({ k: 'sh', x: Math.round(x), y: Math.round(y), a: Number(angle.toFixed(2)), c: color });
   }
 
-  // Player Actions
-  function switchWeapon(id) {
-    if (!player || !player.weapons[id] || !player.weapons[id].unlocked) return;
-    if (player.weaponId === id) return;
-    player.weaponId = id;
-    player.reloading = false;
-    player.reloadTimer = 0;
-    player.fireCd = 0.1;
+  function showBanner(title, sub, sync = true) {
+    dom.waveBannerTitle.textContent = title;
+    dom.waveBannerSub.textContent = sub;
+    dom.waveBanner.classList.remove('hidden');
+    bannerTimer = 2.6;
+    if (sync) queueFx({ k: 'bn', t: title, s: sub });
+  }
+
+  // Chat UI Helpers
+  function appendChat(name, text, colorIdx = -1) {
+    const div = document.createElement('div');
+    if (colorIdx < 0) {
+      div.className = 'chat-msg sys';
+      div.textContent = text;
+    } else {
+      const col = COLORS[colorIdx % COLORS.length].tag;
+      div.className = 'chat-msg';
+      div.style.borderLeftColor = col;
+      const strong = document.createElement('strong');
+      strong.style.color = col;
+      strong.textContent = `${name}: `;
+      div.appendChild(strong);
+      div.appendChild(document.createTextNode(text));
+    }
+    dom.chatMessages.appendChild(div);
+    while (dom.chatMessages.children.length > 7) {
+      dom.chatMessages.removeChild(dom.chatMessages.firstChild);
+    }
+    dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+  }
+
+  function sysChat(text) {
+    appendChat('', text, -1);
+    if (Net.mode === 'host') {
+      Net.broadcast({ t: 'chat', name: '', colorIdx: -1, text });
+    }
+  }
+
+  // Match Reset (Solo or Host)
+  function resetMatch() {
+    map.clearDecals();
+    maxBarricadeLevel = 0;
+    map.resetBarricades(0);
+
+    zombies = [];
+    bullets = [];
+    particles = [];
+    shells = [];
+    floatTexts = [];
+    shockwaves = [];
+    slashArcs = [];
+    grenades = [];
+    turrets = [];
+    pickups = [];
+    dynamicLights = [];
+    fxQueue = [];
+    clientZombiesByUid.clear();
+    clientBullets = [];
+
+    if (Net.mode === 'host') {
+      players = Net.lobbyPlayers.map(lp => createPlayer(lp.id, lp.name, lp.colorIdx));
+      myPlayerId = 'host';
+    } else {
+      players = [createPlayer('local', Net.myName, 0)];
+      myPlayerId = 'local';
+    }
+
+    wave = 1;
+    teamScore = 0;
+    teamKills = 0;
+    intermission = false;
+    intermissionTimer = 0;
+    flowTimer = 0;
+    hurtFlashTimer = 0;
+    shopOpen = false;
+    dom.shopScreen.classList.add('hidden');
+
+    const me = getMyPlayer();
+    camera.x = me.x;
+    camera.y = me.y;
+    camera.shake = 0;
+
+    map.updateFlowField(players);
     buildWeaponHotbar();
+    startWave(1);
     updateHUD();
   }
 
-  function startReload() {
-    const wDef = window.WEAPONS_DATA[player.weaponId];
-    const wState = player.weapons[player.weaponId];
-    if (player.reloading) return;
-    if (wState.mag >= wDef.magSize) return;
-    if (wState.reserve <= 0) {
-      window.SFX.emptyClick();
-      addFloatText(player.x, player.y - 24, 'MERMİ YOK!', '#ef4444', 13);
+  function startWave(num) {
+    wave = num;
+    intermission = false;
+    dom.intermissionBar.classList.add('hidden');
+
+    // Respawn any eliminated co-op teammates at the start of each new wave!
+    if (Net.mode === 'host') {
+      let revivedAny = false;
+      for (const p of players) {
+        if (p.dead || p.downed) {
+          p.dead = false;
+          p.downed = false;
+          p.bleedTimer = 0;
+          p.hp = Math.round(p.maxHp * 0.75);
+          p.invuln = 2.5;
+          const sp = spawnSpotForIndex(p.colorIdx);
+          p.x = sp.x;
+          p.y = sp.y;
+          revivedAny = true;
+        }
+      }
+      if (revivedAny) sysChat('Yeni dalga başladı — düşen takım arkadaşları sığınağa döndü!');
+    }
+
+    const playerMult = 1 + Math.max(0, players.length - 1) * 0.4;
+    const totalCount = Math.round((9 + num * 4 + Math.floor(num * num * 0.35)) * playerMult);
+    spawnQueue = [];
+    for (let i = 0; i < totalCount; i++) {
+      const r = Math.random();
+      if (num >= 4 && r < Math.min(0.16, 0.06 + (num - 4) * 0.02)) {
+        spawnQueue.push('brute');
+      } else if (num >= 3 && r < 0.27) {
+        spawnQueue.push('exploder');
+      } else if (num >= 2 && r < 0.52) {
+        spawnQueue.push('runner');
+      } else {
+        spawnQueue.push('walker');
+      }
+    }
+    if (num >= 4 && !spawnQueue.includes('brute')) {
+      spawnQueue[Math.floor(spawnQueue.length / 2)] = 'brute';
+    }
+
+    spawnTimer = num === 1 ? 1.5 : 0.7;
+    const subtitles = [
+      'Pencereleri ve kapıları koru!',
+      'Koşucu zombiler yaklaşıyor!',
+      'Dikkat! Patlayıcı zombiler ortaya çıktı!',
+      'Zırhlı Devler barikatları parçalıyor!',
+      'Birbirinizi kollayın — tezgahı kullanın!',
+    ];
+    showBanner(`DALGA ${num}`, subtitles[Math.min(num - 1, subtitles.length - 1)]);
+    playSfx('waveStart');
+  }
+
+  function spawnZombieFromQueue() {
+    if (spawnQueue.length === 0) return;
+    const type = spawnQueue.pop();
+    const edge = Math.floor(Math.random() * 4);
+    let x = 0, y = 0;
+    if (edge === 0) { x = 180 + Math.random() * (map.width - 360); y = 40 + Math.random() * 50; }
+    else if (edge === 1) { x = 180 + Math.random() * (map.width - 360); y = map.height - 40 - Math.random() * 50; }
+    else if (edge === 2) { x = 40 + Math.random() * 50; y = 140 + Math.random() * (map.height - 280); }
+    else { x = map.width - 40 - Math.random() * 50; y = 140 + Math.random() * (map.height - 280); }
+    const waveScale = 1 + (wave - 1) * 0.14 + Math.max(0, players.length - 1) * 0.06;
+    zombies.push(new window.Zombie(type, x, y, waveScale));
+  }
+
+  // Authoritative Player Actions (works identically for Host, Solo, and Remote Guests!)
+  function switchWeaponFor(p, id) {
+    if (!p || p.dead || p.downed) return;
+    if (!p.weapons[id] || !p.weapons[id].unlocked || p.weaponId === id) return;
+    p.weaponId = id;
+    p.reloading = false;
+    p.reloadTimer = 0;
+    p.fireCd = 0.1;
+    if (p.id === myPlayerId) {
+      buildWeaponHotbar();
+      updateHUD();
+    }
+  }
+
+  function startReloadFor(p) {
+    if (!p || p.dead || p.downed || p.reloading) return;
+    const wDef = window.WEAPONS_DATA[p.weaponId];
+    const wSt = p.weapons[p.weaponId];
+    if (wSt.mag >= wDef.magSize) return;
+    if (wSt.reserve <= 0) {
+      if (p.id === myPlayerId) window.SFX.emptyClick();
+      addFloatText(p.x, p.y - 24, 'MERMİ YOK!', '#ef4444', 13);
       return;
     }
-    const speedMult = 1 + upgrades.reload * 0.16;
-    player.reloading = true;
-    player.reloadTotal = wDef.reloadTime / speedMult;
-    player.reloadTimer = player.reloadTotal;
-    window.SFX.reload();
+    const speedMult = 1 + (p.upgrades.reload || 0) * 0.16;
+    p.reloading = true;
+    p.reloadTotal = wDef.reloadTime / speedMult;
+    p.reloadTimer = p.reloadTotal;
+    playSfx('reload');
   }
 
-  function finishReload() {
-    const wDef = window.WEAPONS_DATA[player.weaponId];
-    const wState = player.weapons[player.weaponId];
-    const needed = wDef.magSize - wState.mag;
-    if (wState.reserve === Infinity) {
-      wState.mag = wDef.magSize;
+  function finishReloadFor(p) {
+    const wDef = window.WEAPONS_DATA[p.weaponId];
+    const wSt = p.weapons[p.weaponId];
+    const needed = wDef.magSize - wSt.mag;
+    if (wSt.reserve === Infinity) {
+      wSt.mag = wDef.magSize;
     } else {
-      const taken = Math.min(needed, wState.reserve);
-      wState.mag += taken;
-      wState.reserve -= taken;
+      const taken = Math.min(needed, wSt.reserve);
+      wSt.mag += taken;
+      wSt.reserve -= taken;
     }
-    player.reloading = false;
+    p.reloading = false;
   }
 
-  function fireWeapon() {
-    const wDef = window.WEAPONS_DATA[player.weaponId];
-    const wState = player.weapons[player.weaponId];
-    if (player.reloading || player.fireCd > 0) return;
+  function fireWeaponFor(p) {
+    if (!p || p.dead || p.downed || p.reloading || p.fireCd > 0) return;
+    const wDef = window.WEAPONS_DATA[p.weaponId];
+    const wSt = p.weapons[p.weaponId];
 
-    if (wState.mag <= 0) {
-      if (wState.reserve > 0) {
-        startReload();
+    if (wSt.mag <= 0) {
+      if (wSt.reserve > 0) {
+        startReloadFor(p);
       } else {
-        player.fireCd = 0.25;
-        window.SFX.emptyClick();
-        addFloatText(player.x, player.y - 24, 'MERMİ BİTTİ [B]', '#fca5a5', 13);
+        p.fireCd = 0.25;
+        if (p.id === myPlayerId) window.SFX.emptyClick();
+        addFloatText(p.x, p.y - 24, 'MERMİ BİTTİ [B]', '#fca5a5', 13);
       }
       return;
     }
 
-    wState.mag--;
-    const frenzyMult = player.frenzyTimer > 0 ? 0.62 : 1;
-    player.fireCd = wDef.fireRate * frenzyMult;
-    player.muzzleFlash = 0.065;
-    crosshairSpread = Math.min(22, crosshairSpread + wDef.shake * 1.8);
-    addShake(wDef.shake);
-    window.SFX.shoot(wDef.id);
+    wSt.mag--;
+    const frenzyMult = p.frenzyTimer > 0 ? 0.62 : 1;
+    p.fireCd = wDef.fireRate * frenzyMult;
+    p.muzzleFlash = 0.065;
+    if (p.id === myPlayerId) {
+      crosshairSpread = Math.min(22, crosshairSpread + wDef.shake * 1.8);
+      addShake(wDef.shake);
+    }
+    playSfx('shoot', wDef.id);
 
-    const muzzleX = player.x + Math.cos(player.angle) * (wDef.barrelLen + 4);
-    const muzzleY = player.y + Math.sin(player.angle) * (wDef.barrelLen + 4);
+    const muzzleX = p.x + Math.cos(p.angle) * (wDef.barrelLen + 4);
+    const muzzleY = p.y + Math.sin(p.angle) * (wDef.barrelLen + 4);
 
     dynamicLights.push({
       x: muzzleX, y: muzzleY,
@@ -412,18 +577,20 @@
       color: 'rgba(255, 224, 130, 0.72)',
       life: 0.06, maxLife: 0.06,
     });
+    queueFx({ k: 'lt', x: Math.round(muzzleX), y: Math.round(muzzleY), r: 140 + wDef.muzzleSize * 3, c: 'rgba(255, 224, 130, 0.72)', l: 0.06 });
 
-    spawnShell(player.x + Math.cos(player.angle) * 8, player.y + Math.sin(player.angle) * 8, player.angle, wDef.shellColor);
-    spawnDirectionalSparks(muzzleX, muzzleY, player.angle, 0.55, wDef.pellets > 1 ? 8 : 4, '#fde047', 190);
+    spawnShell(p.x + Math.cos(p.angle) * 8, p.y + Math.sin(p.angle) * 8, p.angle, wDef.shellColor);
+    spawnDirectionalSparks(muzzleX, muzzleY, p.angle, 0.55, wDef.pellets > 1 ? 8 : 4, '#fde047', 190);
 
-    const dmgMult = (1 + upgrades.damage * 0.18) * (player.doubleDmgTimer > 0 ? 2 : 1);
+    const dmgMult = (1 + (p.upgrades.damage || 0) * 0.18) * (p.doubleDmgTimer > 0 ? 2 : 1);
 
     for (let i = 0; i < wDef.pellets; i++) {
       const spread = (Math.random() - 0.5) * wDef.spread;
-      const a = player.angle + spread;
+      const a = p.angle + spread;
       const isCrit = Math.random() < wDef.critChance;
       const dmg = Math.round(wDef.damage * dmgMult * (isCrit ? 1.75 : 1));
       bullets.push({
+        ownerId: p.id,
         x: muzzleX,
         y: muzzleY,
         prevX: muzzleX,
@@ -436,42 +603,36 @@
         knockback: wDef.knockback,
         hitIds: new Set(),
         life: 0.9,
-        fromTurret: false,
+        colorIdx: wDef.id === 'sniper' ? 1 : 0,
         color: wDef.id === 'sniper' ? '#38bdf8' : '#fef08a',
         width: wDef.id === 'sniper' ? 3.5 : 2.3,
       });
     }
 
-    if (wState.mag === 0 && wState.reserve > 0) {
-      startReload();
+    if (wSt.mag === 0 && wSt.reserve > 0) {
+      startReloadFor(p);
     }
   }
 
-  function doMelee() {
-    if (player.meleeCd > 0) return;
-    player.meleeCd = player.meleeMaxCd;
-    window.SFX.melee();
-    addShake(2.6);
+  function doMeleeFor(p) {
+    if (!p || p.dead || p.downed || p.meleeCd > 0) return;
+    p.meleeCd = p.meleeMaxCd;
+    playSfx('melee');
+    if (p.id === myPlayerId) addShake(2.6);
 
-    slashArcs.push({
-      x: player.x,
-      y: player.y,
-      angle: player.angle,
-      radius: 68,
-      life: 0.16,
-      maxLife: 0.16,
-    });
+    slashArcs.push({ x: p.x, y: p.y, angle: p.angle, radius: 68, life: 0.16, maxLife: 0.16 });
+    queueFx({ k: 'sl', x: Math.round(p.x), y: Math.round(p.y), a: Number(p.angle.toFixed(2)) });
 
-    const meleeDmg = Math.round(40 * (1 + upgrades.damage * 0.18) * (player.doubleDmgTimer > 0 ? 2 : 1));
+    const meleeDmg = Math.round(40 * (1 + (p.upgrades.damage || 0) * 0.18) * (p.doubleDmgTimer > 0 ? 2 : 1));
     let hitAny = false;
     for (const z of zombies) {
       if (z.dead) continue;
-      const dx = z.x - player.x;
-      const dy = z.y - player.y;
+      const dx = z.x - p.x;
+      const dy = z.y - p.y;
       const dist = Math.hypot(dx, dy);
       if (dist > 78 + z.radius) continue;
       const angToZ = Math.atan2(dy, dx);
-      let diff = angToZ - player.angle;
+      let diff = angToZ - p.angle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       if (Math.abs(diff) < 1.2) {
@@ -481,76 +642,80 @@
         z.takeDamage(meleeDmg, nx * 390, ny * 390);
         spawnDirectionalSparks(z.x, z.y, angToZ, 0.9, 6, '#dc2626', 180);
         addFloatText(z.x, z.y - z.radius - 6, `${meleeDmg}`, '#fde68a', 14);
-        if (z.dead) handleZombieDeath(z);
+        if (z.dead) handleZombieDeath(z, p.id);
       }
     }
-    if (hitAny) window.SFX.hit(false);
+    if (hitAny) playSfx('hit', false);
   }
 
-  function doDash() {
-    if (player.dashCd > 0 || player.dashTimer > 0) return;
-    let dx = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
-    let dy = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
-    if (dx === 0 && dy === 0) {
-      dx = Math.cos(player.angle);
-      dy = Math.sin(player.angle);
+  function doDashFor(p, dxIn, dyIn) {
+    if (!p || p.dead || p.downed || p.dashCd > 0 || p.dashTimer > 0) return;
+    let dx = dxIn;
+    let dy = dyIn;
+    if (!dx && !dy) {
+      dx = Math.cos(p.angle);
+      dy = Math.sin(p.angle);
     } else {
       const len = Math.hypot(dx, dy);
       dx /= len;
       dy /= len;
     }
-    player.dashDirX = dx;
-    player.dashDirY = dy;
-    player.dashTimer = 0.16;
-    player.invuln = Math.max(player.invuln, 0.24);
-    player.dashMaxCd = Math.max(1.0, 2.1 - upgrades.speed * 0.25);
-    player.dashCd = player.dashMaxCd;
-    window.SFX.dash();
-    spawnParticles(player.x, player.y, 10, '#38bdf8', 40, 140, 2, 4, 0.3);
+    p.dashDirX = dx;
+    p.dashDirY = dy;
+    p.dashTimer = 0.16;
+    p.invuln = Math.max(p.invuln, 0.24);
+    p.dashMaxCd = Math.max(1.0, 2.1 - (p.upgrades.speed || 0) * 0.25);
+    p.dashCd = p.dashMaxCd;
+    playSfx('dash');
+    spawnParticles(p.x, p.y, 10, '#38bdf8', 40, 140, 2, 4, 0.3);
   }
 
-  function throwGrenade() {
-    if (player.grenades <= 0) {
-      addFloatText(player.x, player.y - 24, 'BOMBA YOK!', '#fca5a5', 13);
+  function throwGrenadeFor(p, tx, ty) {
+    if (!p || p.dead || p.downed) return;
+    if (p.grenades <= 0) {
+      addFloatText(p.x, p.y - 24, 'BOMBA YOK!', '#fca5a5', 13);
       return;
     }
-    player.grenades--;
-    grenades.push(new window.Grenade(player.x, player.y, mouse.worldX, mouse.worldY));
-    updateHUD();
+    p.grenades--;
+    const g = new window.Grenade(p.x, p.y, tx, ty);
+    g.ownerId = p.id;
+    grenades.push(g);
   }
 
-  function deployTurret() {
-    if (player.turretKits <= 0) {
-      addFloatText(player.x, player.y - 24, 'TARET YOK! [B]', '#fca5a5', 13);
+  function deployTurretFor(p) {
+    if (!p || p.dead || p.downed) return;
+    if (p.turretKits <= 0) {
+      addFloatText(p.x, p.y - 24, 'TARET YOK! [B]', '#fca5a5', 13);
       return;
     }
-    if (turrets.length >= 3) {
-      addFloatText(player.x, player.y - 24, 'MAKS 3 TARET!', '#fbbf24', 13);
+    const maxTurrets = Math.min(5, 2 + players.length);
+    if (turrets.length >= maxTurrets) {
+      addFloatText(p.x, p.y - 24, `MAKS ${maxTurrets} TARET!`, '#fbbf24', 13);
       return;
     }
-    const tx = player.x + Math.cos(player.angle) * 26;
-    const ty = player.y + Math.sin(player.angle) * 26;
+    const tx = p.x + Math.cos(p.angle) * 26;
+    const ty = p.y + Math.sin(p.angle) * 26;
     if (map.bulletHitsWall(tx, ty)) {
-      addFloatText(player.x, player.y - 24, 'BURAYA KURULAMAZ', '#fca5a5', 12);
+      addFloatText(p.x, p.y - 24, 'BURAYA KURULAMAZ', '#fca5a5', 12);
       return;
     }
-    player.turretKits--;
-    turrets.push(new window.AutoTurret(tx, ty));
-    window.SFX.repair();
+    p.turretKits--;
+    const tr = new window.AutoTurret(tx, ty);
+    tr.ownerId = p.id;
+    turrets.push(tr);
+    playSfx('repair');
     addFloatText(tx, ty - 22, 'TARET KURULDU!', '#38bdf8', 13);
-    updateHUD();
   }
 
-  function triggerExplosion(x, y, radius, damage, color = '#f97316', hurtPlayer = false) {
-    window.SFX.explosion();
+  function triggerExplosion(x, y, radius, damage, color = '#f97316', hurtPlayers = false, ownerId = null) {
+    playSfx('explosion');
     addShake(14);
     map.addScorchDecal(x, y, radius * 0.62);
     shockwaves.push({ x, y, radius: 12, maxRadius: radius, color, life: 0.35, maxLife: 0.35 });
-    dynamicLights.push({
-      x, y, radius: radius * 2.2,
-      color: color === '#84cc16' ? 'rgba(163, 230, 53, 0.85)' : 'rgba(255, 160, 60, 0.9)',
-      life: 0.25, maxLife: 0.25,
-    });
+    const lightCol = color === '#84cc16' ? 'rgba(163, 230, 53, 0.85)' : 'rgba(255, 160, 60, 0.9)';
+    dynamicLights.push({ x, y, radius: radius * 2.2, color: lightCol, life: 0.25, maxLife: 0.25 });
+    queueFx({ k: 'ex', x: Math.round(x), y: Math.round(y), r: radius, c: color });
+
     spawnParticles(x, y, 28, color, 80, 320, 3, 7, 0.55);
     spawnParticles(x, y, 16, '#fef08a', 60, 220, 2, 5, 0.38);
 
@@ -566,81 +731,256 @@
         const ny = dy / (d || 1);
         z.takeDamage(dmg, nx * 420, ny * 420);
         addFloatText(z.x, z.y - 18, `${dmg}`, '#fb923c', 16);
-        if (z.dead) handleZombieDeath(z);
+        if (z.dead) handleZombieDeath(z, ownerId);
       }
     }
 
-    if (hurtPlayer && player.invuln <= 0) {
-      const pd = Math.hypot(player.x - x, player.y - y);
-      if (pd < radius * 0.78) {
-        damagePlayer(Math.round(22 * (1 - pd / (radius * 0.9))));
+    if (hurtPlayers) {
+      for (const p of players) {
+        if (p.dead || p.downed || p.invuln > 0) continue;
+        const pd = Math.hypot(p.x - x, p.y - y);
+        if (pd < radius * 0.78) {
+          damagePlayer(p, Math.round(22 * (1 - pd / (radius * 0.9))));
+        }
       }
     }
   }
 
-  function handleZombieDeath(z) {
-    kills++;
-    scrap += z.scrap;
-    score += z.score;
-    window.SFX.zombieDie(z.type === 'brute');
-    map.addBloodDecal(z.x, z.y, z.radius * 1.25, z.explodes ? 'rgba(101, 163, 13, 0.58)' : 'rgba(130, 18, 22, 0.58)');
+  function handleZombieDeath(z, killerId = null) {
+    teamKills++;
+    teamScore += z.score;
+
+    const killer = players.find(p => p.id === killerId);
+    if (killer) {
+      killer.kills++;
+      killer.score += z.score;
+      killer.scrap += z.scrap;
+    } else {
+      // Split scrap if killed by exploder chain
+      const share = Math.max(4, Math.round(z.scrap / Math.max(1, players.length)));
+      for (const p of players) p.scrap += share;
+    }
+    // Assist bonus in co-op so everyone progresses smoothly
+    if (players.length > 1 && killer) {
+      const assist = Math.max(3, Math.round(z.scrap * 0.3));
+      for (const p of players) {
+        if (p.id !== killer.id && !p.dead) p.scrap += assist;
+      }
+    }
+
+    playSfx('zombieDie', z.type === 'brute');
+    const bloodCol = z.explodes ? 'rgba(101, 163, 13, 0.58)' : 'rgba(130, 18, 22, 0.58)';
+    map.addBloodDecal(z.x, z.y, z.radius * 1.25, bloodCol);
+    queueFx({ k: 'bl', x: Math.round(z.x), y: Math.round(z.y), r: Math.round(z.radius * 1.25), c: bloodCol });
+
     spawnParticles(z.x, z.y, z.type === 'brute' ? 20 : 12, z.explodes ? '#84cc16' : '#b91c1c', 50, 200, 2.5, 5.5, 0.5);
     addFloatText(z.x, z.y - 24, `+${z.scrap} ⚙`, '#fbbf24', 12);
 
     if (z.explodes) {
-      triggerExplosion(z.x, z.y, 115, 110, '#84cc16', true);
+      triggerExplosion(z.x, z.y, 115, 110, '#84cc16', true, killerId);
     }
 
-    // Chance to drop a useful pickup
-    const dropRoll = Math.random();
-    if (dropRoll < (z.type === 'brute' ? 0.55 : 0.14)) {
-      const kinds = ['medkit', 'ammo', 'scrap', 'doubleDmg', 'frenzy'];
+    // Drop pickup
+    if (Math.random() < (z.type === 'brute' ? 0.55 : 0.15)) {
       const weights = [0.28, 0.30, 0.20, 0.11, 0.11];
       let acc = 0;
       const pickRoll = Math.random();
       let chosen = 'scrap';
-      for (let i = 0; i < kinds.length; i++) {
+      for (let i = 0; i < PICKUP_LIST.length; i++) {
         acc += weights[i];
-        if (pickRoll <= acc) { chosen = kinds[i]; break; }
+        if (pickRoll <= acc) { chosen = PICKUP_LIST[i]; break; }
       }
       pickups.push(new window.Pickup(z.x, z.y, chosen));
     }
   }
 
-  function damagePlayer(amount) {
-    if (amount <= 0 || player.invuln > 0 || state !== 'playing') return;
-    player.hp = Math.max(0, player.hp - amount);
-    player.invuln = 0.45;
-    hurtFlashTimer = 0.25;
-    addShake(7.5);
-    window.SFX.playerHurt();
-    spawnParticles(player.x, player.y, 10, '#ef4444', 60, 170, 2, 4.5, 0.35);
-    addFloatText(player.x, player.y - 24, `-${amount}`, '#ef4444', 16);
+  function damagePlayer(p, amount) {
+    if (!p || amount <= 0 || p.invuln > 0 || p.dead || p.downed || state !== 'playing') return;
+    p.hp = Math.max(0, p.hp - amount);
+    p.invuln = 0.45;
+    if (p.id === myPlayerId) {
+      hurtFlashTimer = 0.25;
+      addShake(7.5);
+    }
+    playSfx('playerHurt');
+    spawnParticles(p.x, p.y, 10, '#ef4444', 60, 170, 2, 4.5, 0.35);
+    addFloatText(p.x, p.y - 24, `-${amount}`, '#ef4444', 16);
 
-    if (player.hp <= 0) {
+    if (p.hp <= 0) {
+      const otherStanding = players.some(o => o.id !== p.id && !o.dead && !o.downed);
+      if (isOnline() && otherStanding) {
+        p.downed = true;
+        p.bleedTimer = 25;
+        p.reviveProg = 0;
+        sysChat(`🩸 ${p.name} yaralandı! Yanına gidip [E] ile kaldırabilirsin!`);
+      } else {
+        p.dead = true;
+        p.downed = false;
+        checkSquadGameOver();
+      }
+    }
+  }
+
+  function checkSquadGameOver() {
+    const anyStanding = players.some(p => !p.dead && !p.downed);
+    if (!anyStanding) {
       triggerGameOver();
     }
   }
 
-  function triggerGameOver() {
+  function triggerGameOver(payloadFromHost = null) {
     state = 'gameover';
+    shopOpen = false;
     mouse.down = false;
-    saveHighScore();
-    dom.goWave.textContent = wave;
-    dom.goKills.textContent = kills;
-    dom.goScore.textContent = score;
-    dom.goBest.textContent = highScore.score;
-    dom.gameoverScreen.classList.remove('hidden');
+    dom.shopScreen.classList.add('hidden');
     dom.contextPrompt.classList.add('hidden');
     dom.intermissionBar.classList.add('hidden');
+    dom.downedBanner.classList.add('hidden');
+
+    if (payloadFromHost) {
+      wave = payloadFromHost.wave;
+      teamKills = payloadFromHost.kills;
+      teamScore = payloadFromHost.score;
+    }
+
+    saveHighScore();
+
+    const scoreboardData = payloadFromHost
+      ? payloadFromHost.board
+      : players.map(p => ({ name: p.name, colorIdx: p.colorIdx, kills: p.kills, score: p.score }));
+
+    if (Net.mode === 'host') {
+      Net.broadcast({
+        t: 'gameover',
+        wave,
+        kills: teamKills,
+        score: teamScore,
+        board: scoreboardData,
+      });
+    }
+
+    dom.goTitle.textContent = isOnline() ? 'TAKIM DÜŞTÜ' : 'ÖLDÜN';
+    dom.goWave.textContent = wave;
+    dom.goKills.textContent = teamKills;
+    dom.goScore.textContent = teamScore;
+    dom.goBest.textContent = highScore.score;
+
+    if (isOnline() && scoreboardData.length > 0) {
+      dom.goScoreboard.classList.remove('hidden');
+      const sorted = [...scoreboardData].sort((a, b) => b.score - a.score);
+      dom.goScoreboard.innerHTML = sorted.map(row => {
+        const col = COLORS[row.colorIdx % COLORS.length].tag;
+        return `<div class="go-sb-row">
+          <span><span style="color:${col}">●</span> ${escapeHtml(row.name)}</span>
+          <span>💀 ${row.kills} &nbsp;|&nbsp; ${row.score} Puan</span>
+        </div>`;
+      }).join('');
+    } else {
+      dom.goScoreboard.classList.add('hidden');
+    }
+
+    dom.btnRestart.classList.toggle('hidden', Net.mode === 'client');
+    dom.btnRestart.textContent = Net.mode === 'host' ? 'TEKRAR OYNA (TÜM TAKIM)' : 'TEKRAR OYNA';
+    dom.goGuestWait.classList.toggle('hidden', Net.mode !== 'client');
+    dom.gameoverScreen.classList.remove('hidden');
   }
 
-  // Find nearest damaged entry or workbench for contextual [E] prompt
-  function getNearestInteractable() {
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  // Shop Purchases (Authoritative: Solo, Host, or triggered via Client Action)
+  function processShopBuy(p, category, id) {
+    if (!p || p.dead) return false;
+    if (category === 'weapon') {
+      const def = window.WEAPONS_DATA[id];
+      const st = p.weapons[id];
+      if (!def || !st) return false;
+      if (!st.unlocked && p.scrap >= def.cost) {
+        p.scrap -= def.cost;
+        st.unlocked = true;
+        st.mag = def.magSize;
+        st.reserve = def.reserveMax === Infinity ? Infinity : Math.round(def.reserveMax * 0.7);
+        p.weaponId = id;
+        p.reloading = false;
+        playSfx('buy');
+        return true;
+      }
+      if (st.unlocked && def.ammoCost && p.scrap >= def.ammoCost && st.reserve < def.reserveMax) {
+        p.scrap -= def.ammoCost;
+        st.reserve = Math.min(def.reserveMax, st.reserve + def.ammoPack);
+        playSfx('buy');
+        return true;
+      }
+    } else if (category === 'supply') {
+      if (id === 'medkit' && p.hp < p.maxHp && p.scrap >= 45) {
+        p.scrap -= 45;
+        p.hp = Math.min(p.maxHp, p.hp + 50);
+        playSfx('buy');
+        return true;
+      }
+      if (id === 'grenade' && p.grenades < 6 && p.scrap >= 55) {
+        p.scrap -= 55;
+        p.grenades = Math.min(6, p.grenades + 2);
+        playSfx('buy');
+        return true;
+      }
+      if (id === 'turret' && p.turretKits < 3 && p.scrap >= 135) {
+        p.scrap -= 135;
+        p.turretKits++;
+        playSfx('buy');
+        return true;
+      }
+      if (id === 'repairAll' && map.entries.some(e => e.planks < e.maxPlanks) && p.scrap >= 75) {
+        p.scrap -= 75;
+        for (const e of map.entries) {
+          e.planks = e.maxPlanks;
+          e.currentPlankHp = e.hpPerPlank;
+        }
+        map.updateFlowField(players.filter(pl => !pl.dead && !pl.downed));
+        playSfx('buy');
+        addFloatText(p.x, p.y - 26, 'TÜM BARİKATLAR ONARILDI!', '#34d399', 13);
+        return true;
+      }
+    } else if (category === 'upgrade') {
+      const up = window.UPGRADES_CATALOG.find(u => u.id === id);
+      if (!up) return false;
+      const lvl = p.upgrades[up.id] || 0;
+      const cost = up.baseCost + lvl * up.stepCost;
+      if (lvl < up.maxLevel && p.scrap >= cost) {
+        p.scrap -= cost;
+        p.upgrades[up.id] = lvl + 1;
+        if (up.id === 'maxHp') {
+          p.maxHp += 25;
+          p.hp = Math.min(p.maxHp, p.hp + 25);
+        } else if (up.id === 'barricade') {
+          maxBarricadeLevel = Math.max(maxBarricadeLevel, p.upgrades.barricade);
+          map.upgradeBarricades(maxBarricadeLevel);
+        }
+        playSfx('buy');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getNearestInteractableFor(p) {
+    if (!p || p.dead || p.downed) return null;
+
+    // Priority 1: Downed teammate to revive!
+    for (const o of players) {
+      if (o.id !== p.id && o.downed && !o.dead) {
+        if (Math.hypot(p.x - o.x, p.y - o.y) < 76) {
+          return { type: 'revive', target: o };
+        }
+      }
+    }
+
+    // Priority 2: Damaged barricade
     let bestEntry = null;
     let bestDist = 96;
     for (const e of map.entries) {
-      const d = Math.hypot(player.x - e.cx, player.y - e.cy);
+      const d = Math.hypot(p.x - e.cx, p.y - e.cy);
       if (d < bestDist && e.planks < e.maxPlanks) {
         bestDist = d;
         bestEntry = e;
@@ -648,30 +988,275 @@
     }
     if (bestEntry) return { type: 'barricade', target: bestEntry };
 
+    // Priority 3: Workbench
     const wb = map.workbench;
-    const wbd = Math.hypot(player.x - (wb.x + wb.w / 2), player.y - (wb.y + wb.h / 2));
-    if (wbd < 92) return { type: 'workbench', target: wb };
-
+    if (Math.hypot(p.x - (wb.x + wb.w / 2), p.y - (wb.y + wb.h / 2)) < 92) {
+      return { type: 'workbench', target: wb };
+    }
     return null;
   }
 
-  function repairEntry(entry) {
+  function repairEntryFor(p, entry) {
     if (entry.planks >= entry.maxPlanks) return;
     entry.planks++;
     entry.currentPlankHp = entry.hpPerPlank;
-    scrap += 10;
-    score += 25;
-    window.SFX.repair();
+    p.scrap += 10;
+    p.score += 25;
+    teamScore += 25;
+    playSfx('repair');
     spawnParticles(entry.cx, entry.cy, 8, '#d97706', 40, 140, 2, 4, 0.32);
     addFloatText(entry.cx, entry.cy - 18, '+1 KALAS (+10 ⚙)', '#fbbf24', 12);
-    map.updateFlowField(player.x, player.y);
+    map.updateFlowField(players.filter(pl => !pl.dead && !pl.downed));
   }
 
-  // Main Simulation Step
+  // ===== HOST <-> CLIENT NETWORK PROTOCOL =====
+  function buildStatePacket() {
+    return {
+      t: 'state',
+      w: wave,
+      sc: teamScore,
+      tk: teamKills,
+      in: intermission ? 1 : 0,
+      it: Number(intermissionTimer.toFixed(1)),
+      rem: zombies.length + spawnQueue.length,
+      p: players.map(p => {
+        let mask = 0;
+        window.WEAPON_ORDER.forEach((wid, idx) => {
+          if (p.weapons[wid].unlocked) mask |= (1 << idx);
+        });
+        const mags = window.WEAPON_ORDER.map(wid => p.weapons[wid].mag);
+        const ress = window.WEAPON_ORDER.map(wid => p.weapons[wid].reserve === Infinity ? -1 : p.weapons[wid].reserve);
+        const upg = window.UPGRADES_CATALOG.map(u => p.upgrades[u.id] || 0);
+        return [
+          p.id, p.name, p.colorIdx,
+          Math.round(p.x), Math.round(p.y), Number(p.angle.toFixed(2)),
+          Math.ceil(p.hp), p.maxHp,
+          p.downed ? 1 : 0, p.dead ? 1 : 0,
+          Number(p.bleedTimer.toFixed(1)), Number(p.reviveProg.toFixed(2)),
+          window.WEAPON_ORDER.indexOf(p.weaponId),
+          mags, ress,
+          p.reloading ? 1 : 0,
+          p.reloading ? Number((1 - p.reloadTimer / Math.max(0.01, p.reloadTotal)).toFixed(2)) : 0,
+          p.muzzleFlash > 0 ? 1 : 0,
+          p.invuln > 0 ? 1 : 0,
+          p.dashCd <= 0 ? 1 : Number((1 - p.dashCd / p.dashMaxCd).toFixed(2)),
+          p.scrap, p.kills, p.score,
+          p.grenades, p.turretKits,
+          Number(p.doubleDmgTimer.toFixed(1)), Number(p.frenzyTimer.toFixed(1)),
+          p.meleeCd > 0 ? Number((p.meleeCd / p.meleeMaxCd).toFixed(2)) : 0,
+          mask, upg,
+        ];
+      }),
+      z: zombies.map(z => [
+        z.uid, Z_TYPE_LIST.indexOf(z.type),
+        Math.round(z.x), Math.round(z.y), Number(z.angle.toFixed(2)),
+        Math.ceil(z.hp), z.maxHp,
+        z.hitFlash > 0 ? 1 : 0,
+        Number(z.lungeAnim.toFixed(2)),
+      ]),
+      b: bullets.map(b => [
+        Math.round(b.x), Math.round(b.y), Math.round(b.prevX), Math.round(b.prevY), b.colorIdx, b.width,
+      ]),
+      e: map.entries.map(e => [
+        e.planks, e.maxPlanks, Number((e.currentPlankHp / e.hpPerPlank).toFixed(2)), Number(e.attackFlash.toFixed(2)),
+      ]),
+      tr: turrets.map(t => [
+        Math.round(t.x), Math.round(t.y), Number(t.angle.toFixed(2)), t.ammo, t.maxAmmo, t.muzzleFlash > 0 ? 1 : 0,
+      ]),
+      gr: grenades.map(g => [
+        Math.round(g.x), Math.round(g.y), Math.round(g.z), Number(g.fuse.toFixed(2)),
+      ]),
+      pk: pickups.map(pk => [
+        Math.round(pk.x), Math.round(pk.y), PICKUP_LIST.indexOf(pk.kind), Number(pk.life.toFixed(1)),
+      ]),
+    };
+  }
+
+  function applyClientState(msg) {
+    wave = msg.w;
+    teamScore = msg.sc;
+    teamKills = msg.tk;
+    intermission = !!msg.in;
+    intermissionTimer = msg.it;
+    clientRemainingZombies = msg.rem;
+
+    dom.intermissionBar.classList.toggle('hidden', !intermission);
+    if (intermission) {
+      dom.intermissionTimer.textContent = Math.max(1, Math.ceil(intermissionTimer));
+    }
+
+    // Update players smoothly
+    const prevById = new Map(players.map(p => [p.id, p]));
+    const nextPlayers = [];
+    for (const arr of msg.p) {
+      const id = arr[0];
+      let p = prevById.get(id);
+      if (!p) {
+        p = createPlayer(id, arr[1], arr[2]);
+        p.x = arr[3];
+        p.y = arr[4];
+      }
+      const prevHp = p.hp;
+      p.name = arr[1];
+      p.colorIdx = arr[2];
+      p.tx = arr[3];
+      p.ty = arr[4];
+      p.tAngle = arr[5];
+      p.hp = arr[6];
+      p.maxHp = arr[7];
+      p.downed = !!arr[8];
+      p.dead = !!arr[9];
+      p.bleedTimer = arr[10];
+      p.reviveProg = arr[11];
+      const newWeaponId = window.WEAPON_ORDER[arr[12]] || 'pistol';
+      const mags = arr[13];
+      const ress = arr[14];
+      const mask = arr[28];
+      let hotbarDirty = p.id === myPlayerId && p.weaponId !== newWeaponId;
+      p.weaponId = newWeaponId;
+
+      window.WEAPON_ORDER.forEach((wid, idx) => {
+        const unl = !!(mask & (1 << idx));
+        if (p.id === myPlayerId && p.weapons[wid].unlocked !== unl) hotbarDirty = true;
+        p.weapons[wid].unlocked = unl;
+        p.weapons[wid].mag = mags[idx];
+        p.weapons[wid].reserve = ress[idx] < 0 ? Infinity : ress[idx];
+      });
+
+      p.reloading = !!arr[15];
+      p.reloadPct = arr[16];
+      p.muzzleFlash = arr[17] ? 0.06 : 0;
+      p.invuln = arr[18] ? 0.2 : 0;
+      p.dashPct = arr[19];
+      p.scrap = arr[20];
+      p.kills = arr[21];
+      p.score = arr[22];
+      p.grenades = arr[23];
+      p.turretKits = arr[24];
+      p.doubleDmgTimer = arr[25];
+      p.frenzyTimer = arr[26];
+      p.meleePct = arr[27];
+
+      const upgArr = arr[29];
+      window.UPGRADES_CATALOG.forEach((u, idx) => {
+        p.upgrades[u.id] = upgArr[idx] || 0;
+      });
+
+      if (p.id === myPlayerId && p.hp < prevHp) {
+        hurtFlashTimer = 0.25;
+        addShake(7);
+      }
+
+      if (hotbarDirty) {
+        buildWeaponHotbar();
+      }
+      nextPlayers.push(p);
+    }
+    players = nextPlayers;
+    if (shopOpen) renderShop();
+
+    // Update Zombies with interpolation map
+    const activeUids = new Set();
+    for (const za of msg.z) {
+      const uid = za[0];
+      activeUids.add(uid);
+      let z = clientZombiesByUid.get(uid);
+      if (!z) {
+        z = new window.Zombie(Z_TYPE_LIST[za[1]] || 'walker', za[2], za[3], 1, uid);
+        z.tx = za[2];
+        z.ty = za[3];
+        clientZombiesByUid.set(uid, z);
+      }
+      z.tx = za[2];
+      z.ty = za[3];
+      z.angle = za[4];
+      z.hp = za[5];
+      z.maxHp = za[6];
+      z.hitFlash = za[7] ? 0.08 : 0;
+      z.lungeAnim = za[8];
+    }
+    for (const uid of clientZombiesByUid.keys()) {
+      if (!activeUids.has(uid)) clientZombiesByUid.delete(uid);
+    }
+    zombies = Array.from(clientZombiesByUid.values());
+
+    // Bullets
+    clientBullets = msg.b.map(ba => ({
+      x: ba[0], y: ba[1], prevX: ba[2], prevY: ba[3],
+      color: ba[4] === 1 ? '#38bdf8' : '#fef08a',
+      width: ba[5],
+    }));
+
+    // Barricades
+    msg.e.forEach((ea, i) => {
+      const e = map.entries[i];
+      if (!e) return;
+      e.planks = ea[0];
+      e.maxPlanks = ea[1];
+      e.currentPlankHp = ea[2] * e.hpPerPlank;
+      e.attackFlash = ea[3];
+    });
+
+    // Turrets
+    turrets = msg.tr.map(ta => {
+      const t = new window.AutoTurret(ta[0], ta[1]);
+      t.angle = ta[2];
+      t.ammo = ta[3];
+      t.maxAmmo = ta[4];
+      t.muzzleFlash = ta[5] ? 0.05 : 0;
+      return t;
+    });
+
+    // Grenades
+    grenades = msg.gr.map(ga => {
+      const g = new window.Grenade(ga[0], ga[1], ga[0], ga[1]);
+      g.vx = 0; g.vy = 0;
+      g.z = ga[2];
+      g.fuse = ga[3];
+      return g;
+    });
+
+    // Pickups
+    pickups = msg.pk.map(pa => {
+      const pk = new window.Pickup(pa[0], pa[1], PICKUP_LIST[pa[2]] || 'scrap');
+      pk.life = pa[3];
+      return pk;
+    });
+  }
+
+  function applyClientFxList(list) {
+    for (const ev of list) {
+      if (ev.k === 'sfx' && typeof window.SFX[ev.n] === 'function') {
+        window.SFX[ev.n](ev.a);
+      } else if (ev.k === 'ft') {
+        addFloatText(ev.x, ev.y, ev.t, ev.c, ev.s, false);
+      } else if (ev.k === 'pt') {
+        spawnParticles(ev.x, ev.y, ev.n, ev.c, ev.s1, ev.s2, 2, 5, ev.l, false);
+      } else if (ev.k === 'sp') {
+        spawnDirectionalSparks(ev.x, ev.y, ev.a, 0.7, ev.n, ev.c, ev.s, false);
+      } else if (ev.k === 'sh') {
+        spawnShell(ev.x, ev.y, ev.a, ev.c, false);
+      } else if (ev.k === 'bl') {
+        map.addBloodDecal(ev.x, ev.y, ev.r, ev.c);
+      } else if (ev.k === 'ex') {
+        map.addScorchDecal(ev.x, ev.y, ev.r * 0.62);
+        shockwaves.push({ x: ev.x, y: ev.y, radius: 12, maxRadius: ev.r, color: ev.c, life: 0.35, maxLife: 0.35 });
+        dynamicLights.push({ x: ev.x, y: ev.y, radius: ev.r * 2.2, color: 'rgba(255, 160, 60, 0.9)', life: 0.25, maxLife: 0.25 });
+        addShake(11);
+      } else if (ev.k === 'sl') {
+        slashArcs.push({ x: ev.x, y: ev.y, angle: ev.a, radius: 68, life: 0.16, maxLife: 0.16 });
+      } else if (ev.k === 'lt') {
+        dynamicLights.push({ x: ev.x, y: ev.y, radius: ev.r, color: ev.c, life: ev.l, maxLife: ev.l });
+      } else if (ev.k === 'bn') {
+        showBanner(ev.t, ev.s, false);
+      }
+    }
+  }
+
+  // ===== MAIN UPDATE LOOP =====
   function update(dt) {
     gameTime += dt;
 
-    // Update rain streaks continuously (even on menu for atmosphere)
     for (const r of rainDrops) {
       r.x -= r.speed * 0.22 * dt;
       r.y += r.speed * dt;
@@ -680,121 +1265,180 @@
     }
 
     if (state !== 'playing') return;
+    if (Net.mode === 'solo' && shopOpen) return;
 
-    // Banner countdown
     if (bannerTimer > 0) {
       bannerTimer -= dt;
       if (bannerTimer <= 0) dom.waveBanner.classList.add('hidden');
     }
 
-    // Vignette flash
     if (hurtFlashTimer > 0) {
       hurtFlashTimer -= dt;
       dom.vignette.classList.add('hurt');
     } else {
       dom.vignette.classList.remove('hurt');
     }
-    dom.vignette.classList.toggle('low-hp', player.hp <= player.maxHp * 0.3);
 
-    // Player timers
-    if (player.invuln > 0) player.invuln -= dt;
-    if (player.fireCd > 0) player.fireCd -= dt;
-    if (player.meleeCd > 0) player.meleeCd -= dt;
-    if (player.dashCd > 0) player.dashCd -= dt;
-    if (player.muzzleFlash > 0) player.muzzleFlash -= dt;
-    if (player.doubleDmgTimer > 0) player.doubleDmgTimer -= dt;
-    if (player.frenzyTimer > 0) player.frenzyTimer -= dt;
-    if (repairCooldown > 0) repairCooldown -= dt;
     crosshairSpread = Math.max(0, crosshairSpread - 42 * dt);
 
-    // Reload progress
-    if (player.reloading) {
-      player.reloadTimer -= dt;
-      if (player.reloadTimer <= 0) finishReload();
-    }
-
-    // Movement & Dash
-    const moveSpeed = 235 * (1 + upgrades.speed * 0.11) * (player.frenzyTimer > 0 ? 1.18 : 1);
-    if (player.dashTimer > 0) {
-      player.dashTimer -= dt;
-      player.x += player.dashDirX * 670 * dt;
-      player.y += player.dashDirY * 670 * dt;
-      player.dashGhosts.push({ x: player.x, y: player.y, angle: player.angle, life: 0.18 });
-    } else {
-      let mx = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
-      let my = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
-      if (mx !== 0 || my !== 0) {
-        const len = Math.hypot(mx, my);
-        mx /= len;
-        my /= len;
-        player.x += mx * moveSpeed * dt;
-        player.y += my * moveSpeed * dt;
-        player.walkCycle += dt * 11;
-      }
-    }
-
-    map.resolveCircleCollision(player, true);
-
-    // Update ghost trail
-    for (let i = player.dashGhosts.length - 1; i >= 0; i--) {
-      player.dashGhosts[i].life -= dt;
-      if (player.dashGhosts[i].life <= 0) player.dashGhosts.splice(i, 1);
-    }
-
-    // Update world mouse & aim angle
+    const me = getMyPlayer();
     const viewW = canvas.width;
     const viewH = canvas.height;
     mouse.worldX = mouse.screenX - viewW / 2 + camera.x;
     mouse.worldY = mouse.screenY - viewH / 2 + camera.y;
-    player.angle = Math.atan2(mouse.worldY - player.y, mouse.worldX - player.x);
 
-    // Firing while mouse held
-    if (mouse.down) {
-      fireWeapon();
+    if (me) {
+      dom.vignette.classList.toggle('low-hp', !me.dead && me.hp <= me.maxHp * 0.3);
     }
 
-    // Hold E to continuously repair nearby barricade
-    const interact = getNearestInteractable();
-    if (interact) {
-      dom.contextPrompt.classList.remove('hidden');
-      if (interact.type === 'barricade') {
-        const e = interact.target;
-        dom.contextPromptText.textContent = `${e.name} Onar (${e.planks}/${e.maxPlanks}) [+10 Hurda]`;
-        if (keys['KeyE'] && repairCooldown <= 0) {
-          repairEntry(e);
-          repairCooldown = 0.42;
-        }
-      } else {
-        dom.contextPromptText.textContent = 'Tezgahı Aç (Silah & Geliştirme)';
+    // === CLIENT MODE (interpolate + send inputs to Host) ===
+    if (Net.mode === 'client') {
+      updateClientMode(dt, viewW, viewH);
+      return;
+    }
+
+    // === SOLO & HOST AUTHORITATIVE SIMULATION ===
+    // Populate local player's input object
+    if (me) {
+      me.input.w = !chatTyping && !!(keys['KeyW'] || keys['ArrowUp']);
+      me.input.s = !chatTyping && !!(keys['KeyS'] || keys['ArrowDown']);
+      me.input.a = !chatTyping && !!(keys['KeyA'] || keys['ArrowLeft']);
+      me.input.d = !chatTyping && !!(keys['KeyD'] || keys['ArrowRight']);
+      me.input.e = !chatTyping && !!keys['KeyE'];
+      me.input.down = !shopOpen && !chatTyping && mouse.down;
+      me.input.angle = Math.atan2(mouse.worldY - me.y, mouse.worldX - me.x);
+      me.input.wx = mouse.worldX;
+      me.input.wy = mouse.worldY;
+    }
+
+    // Update all players
+    for (const p of players) {
+      if (p.dead) continue;
+
+      if (p.invuln > 0) p.invuln -= dt;
+      if (p.fireCd > 0) p.fireCd -= dt;
+      if (p.meleeCd > 0) p.meleeCd -= dt;
+      if (p.dashCd > 0) p.dashCd -= dt;
+      if (p.muzzleFlash > 0) p.muzzleFlash -= dt;
+      if (p.doubleDmgTimer > 0) p.doubleDmgTimer -= dt;
+      if (p.frenzyTimer > 0) p.frenzyTimer -= dt;
+      if (p.repairCd > 0) p.repairCd -= dt;
+
+      if (p.reloading) {
+        p.reloadTimer -= dt;
+        if (p.reloadTimer <= 0) finishReloadFor(p);
       }
-    } else {
-      dom.contextPrompt.classList.add('hidden');
+
+      p.angle = p.input.angle;
+
+      // Downed bleeding & crawl logic
+      if (p.downed) {
+        p.bleedTimer -= dt;
+        let mx = (p.input.d ? 1 : 0) - (p.input.a ? 1 : 0);
+        let my = (p.input.s ? 1 : 0) - (p.input.w ? 1 : 0);
+        if (mx || my) {
+          const len = Math.hypot(mx, my);
+          p.x += (mx / len) * 62 * dt;
+          p.y += (my / len) * 62 * dt;
+        }
+        map.resolveCircleCollision(p, true);
+        if (p.bleedTimer <= 0) {
+          p.dead = true;
+          p.downed = false;
+          sysChat(`☠ ${p.name} kan kaybından düştü (sonraki dalgada dönecek).`);
+          checkSquadGameOver();
+        }
+        continue;
+      }
+
+      // Standing movement & Dash
+      const moveSpeed = 235 * (1 + (p.upgrades.speed || 0) * 0.11) * (p.frenzyTimer > 0 ? 1.18 : 1);
+      if (p.dashTimer > 0) {
+        p.dashTimer -= dt;
+        p.x += p.dashDirX * 670 * dt;
+        p.y += p.dashDirY * 670 * dt;
+        p.dashGhosts.push({ x: p.x, y: p.y, life: 0.18 });
+      } else {
+        let mx = (p.input.d ? 1 : 0) - (p.input.a ? 1 : 0);
+        let my = (p.input.s ? 1 : 0) - (p.input.w ? 1 : 0);
+        if (mx || my) {
+          const len = Math.hypot(mx, my);
+          p.x += (mx / len) * moveSpeed * dt;
+          p.y += (my / len) * moveSpeed * dt;
+        }
+      }
+
+      map.resolveCircleCollision(p, true);
+
+      for (let i = p.dashGhosts.length - 1; i >= 0; i--) {
+        p.dashGhosts[i].life -= dt;
+        if (p.dashGhosts[i].life <= 0) p.dashGhosts.splice(i, 1);
+      }
+
+      // Firing
+      if (p.input.down) {
+        fireWeaponFor(p);
+      }
+
+      // Hold E: Revive downed teammate OR repair barricade
+      if (p.input.e) {
+        const inter = getNearestInteractableFor(p);
+        if (inter && inter.type === 'revive') {
+          const downedMate = inter.target;
+          downedMate.reviveProg += dt / 1.8;
+          downedMate.bleedTimer = Math.min(25, downedMate.bleedTimer + dt * 0.7);
+          if (downedMate.reviveProg >= 1) {
+            downedMate.downed = false;
+            downedMate.reviveProg = 0;
+            downedMate.hp = Math.round(downedMate.maxHp * 0.5);
+            downedMate.invuln = 2.2;
+            p.scrap += 30;
+            p.score += 150;
+            teamScore += 150;
+            playSfx('pickup');
+            addFloatText(downedMate.x, downedMate.y - 24, 'KALDIRILDI!', '#34d399', 15);
+            addFloatText(p.x, p.y - 24, '+30 ⚙ KURTARMA', '#fbbf24', 13);
+            sysChat(`💚 ${p.name}, ${downedMate.name} adlı oyuncuyu kaldırdı!`);
+          }
+        } else if (inter && inter.type === 'barricade' && p.repairCd <= 0) {
+          repairEntryFor(p, inter.target);
+          p.repairCd = 0.42;
+        }
+      }
     }
 
-    // Update flow field periodically
+    // Decay revive progress when nobody is reviving
+    for (const p of players) {
+      if (p.downed && p.reviveProg > 0) {
+        const beingRevived = players.some(o => o.id !== p.id && !o.dead && !o.downed && o.input.e && Math.hypot(o.x - p.x, o.y - p.y) < 76);
+        if (!beingRevived) p.reviveProg = Math.max(0, p.reviveProg - dt * 0.5);
+      }
+    }
+
+    // Flow Field targeting all standing players
     flowTimer -= dt;
     if (flowTimer <= 0) {
-      map.updateFlowField(player.x, player.y);
+      const standing = players.filter(p => !p.dead && !p.downed);
+      if (standing.length > 0) map.updateFlowField(standing);
       flowTimer = 0.35;
     }
 
-    // Wave spawning & intermission
+    // Wave Spawning & Intermission
     if (!intermission) {
       if (spawnQueue.length > 0) {
         spawnTimer -= dt;
-        const maxActive = Math.min(36, 12 + wave * 3);
+        const maxActive = Math.min(48, 12 + wave * 3 + (players.length - 1) * 5);
         if (spawnTimer <= 0 && zombies.length < maxActive) {
           spawnZombieFromQueue();
-          spawnTimer = Math.max(0.32, 1.25 - wave * 0.085);
+          spawnTimer = Math.max(0.25, (1.25 - wave * 0.085) / (1 + (players.length - 1) * 0.25));
         }
       } else if (zombies.length === 0) {
-        // Wave Cleared!
         intermission = true;
         intermissionTimer = 8.5;
         const waveBonus = 30 + wave * 15;
-        scrap += waveBonus;
-        score += 200 * wave;
-        window.SFX.waveClear();
+        for (const p of players) p.scrap += waveBonus;
+        teamScore += 200 * wave;
+        playSfx('waveClear');
         showBanner(`DALGA ${wave} TEMİZLENDİ!`, `+${waveBonus} Hurda Bonusu — Tezgaha uğra [B]`);
         dom.intermissionBar.classList.remove('hidden');
       }
@@ -833,20 +1477,23 @@
           t.fireCd = 0.22;
           t.ammo--;
           t.muzzleFlash = 0.05;
-          window.SFX.shoot('turret');
+          playSfx('shoot', 'turret');
           const mx = t.x + Math.cos(t.angle) * 24;
           const my = t.y + Math.sin(t.angle) * 24;
+          const owner = players.find(pl => pl.id === t.ownerId);
+          const dmgLvl = owner ? (owner.upgrades.damage || 0) : 0;
           bullets.push({
+            ownerId: t.ownerId,
             x: mx, y: my, prevX: mx, prevY: my,
             vx: Math.cos(t.angle) * 950,
             vy: Math.sin(t.angle) * 950,
-            damage: Math.round(20 * (1 + upgrades.damage * 0.14)),
+            damage: Math.round(20 * (1 + dmgLvl * 0.14)),
             isCrit: false,
             pierce: 1,
             knockback: 85,
             hitIds: new Set(),
             life: 0.55,
-            fromTurret: true,
+            colorIdx: 1,
             color: '#38bdf8',
             width: 2,
           });
@@ -864,7 +1511,9 @@
       const g = grenades[i];
       g.update(dt, map);
       if (g.fuse <= 0) {
-        triggerExplosion(g.x, g.y, 145, 210 * (1 + upgrades.damage * 0.15), '#f97316', false);
+        const owner = players.find(pl => pl.id === g.ownerId);
+        const dmgLvl = owner ? (owner.upgrades.damage || 0) : 0;
+        triggerExplosion(g.x, g.y, 145, 210 * (1 + dmgLvl * 0.15), '#f97316', false, g.ownerId);
         grenades.splice(i, 1);
       }
     }
@@ -886,11 +1535,9 @@
         continue;
       }
 
-      // Check zombie collisions along segment
       let removed = false;
       for (const z of zombies) {
         if (z.dead || b.hitIds.has(z)) continue;
-        // Point-to-segment distance for reliable high-speed hit detection
         const sx = b.x - b.prevX;
         const sy = b.y - b.prevY;
         const segLenSq = sx * sx + sy * sy || 1;
@@ -903,11 +1550,11 @@
           b.hitIds.add(z);
           const blen = Math.hypot(b.vx, b.vy) || 1;
           z.takeDamage(b.damage, (b.vx / blen) * b.knockback, (b.vy / blen) * b.knockback);
-          window.SFX.hit(b.isCrit);
+          playSfx('hit', b.isCrit);
           spawnDirectionalSparks(cx, cy, Math.atan2(b.vy, b.vx), 0.7, b.isCrit ? 9 : 5, z.explodes ? '#84cc16' : '#dc2626', 180);
           addFloatText(z.x, z.y - z.radius - 6, b.isCrit ? `${b.damage}!` : `${b.damage}`, b.isCrit ? '#fde047' : '#ffffff', b.isCrit ? 16 : 13);
 
-          if (z.dead) handleZombieDeath(z);
+          if (z.dead) handleZombieDeath(z, b.ownerId);
 
           b.pierce--;
           if (b.pierce <= 0) {
@@ -921,47 +1568,53 @@
     }
 
     // Update Zombies
+    const standingPlayers = players.filter(p => !p.dead && !p.downed);
     for (let i = zombies.length - 1; i >= 0; i--) {
       const z = zombies[i];
       if (z.dead) {
         zombies.splice(i, 1);
         continue;
       }
-
       if (z.hitFlash > 0) z.hitFlash -= dt;
       if (z.lungeAnim > 0) z.lungeAnim = Math.max(0, z.lungeAnim - dt * 4.5);
       if (z.attackTimer > 0) z.attackTimer -= dt;
 
-      // Apply knockback decay
       z.x += z.vx * dt;
       z.y += z.vy * dt;
       z.vx *= Math.pow(0.015, dt);
       z.vy *= Math.pow(0.015, dt);
 
-      // Check if touching/near an intact barricade to tear it down
+      // Find nearest standing player
+      let nearestP = null;
+      let distToPlayer = 1e9;
+      for (const sp of standingPlayers) {
+        const d = Math.hypot(sp.x - z.x, sp.y - z.y);
+        if (d < distToPlayer) {
+          distToPlayer = d;
+          nearestP = sp;
+        }
+      }
+
+      // Check intact barricade collision
       let attackingBarricade = null;
       for (const e of map.entries) {
         if (e.planks <= 0) continue;
         const closestX = Math.max(e.x, Math.min(z.x, e.x + e.w));
         const closestY = Math.max(e.y, Math.min(z.y, e.y + e.h));
-        const d = Math.hypot(z.x - closestX, z.y - closestY);
-        if (d <= z.radius + 14) {
+        if (Math.hypot(z.x - closestX, z.y - closestY) <= z.radius + 14) {
           attackingBarricade = e;
           break;
         }
       }
 
-      const distToPlayer = Math.hypot(player.x - z.x, player.y - z.y);
-
-      if (attackingBarricade && distToPlayer > z.radius + player.radius + 18) {
-        // Face & attack barricade
+      if (attackingBarricade && distToPlayer > z.radius + 33) {
         z.angle = Math.atan2(attackingBarricade.cy - z.y, attackingBarricade.cx - z.x);
         if (z.attackTimer <= 0) {
           z.attackTimer = z.attackCd;
           z.lungeAnim = 1;
           attackingBarricade.currentPlankHp -= z.barricadeDmg;
           attackingBarricade.attackFlash = 0.85;
-          window.SFX.woodCrack();
+          playSfx('woodCrack');
           spawnParticles(attackingBarricade.cx, attackingBarricade.cy, 7, '#a16207', 50, 160, 2, 4.5, 0.4);
           if (attackingBarricade.currentPlankHp <= 0) {
             attackingBarricade.planks--;
@@ -970,28 +1623,26 @@
             if (attackingBarricade.planks <= 0) {
               addFloatText(attackingBarricade.cx, attackingBarricade.cy - 18, 'BARİKAT KIRILDI!', '#ef4444', 14);
               addShake(4.5);
-              map.updateFlowField(player.x, player.y);
+              if (standingPlayers.length > 0) map.updateFlowField(standingPlayers);
             }
           }
         }
-      } else {
-        // Move via flow field (or direct pursuit when close with clear LOS)
+      } else if (nearestP) {
         let dirX = 0, dirY = 0;
-        if (distToPlayer < 140 && map.hasLineOfSight(z.x, z.y, player.x, player.y)) {
-          dirX = (player.x - z.x) / (distToPlayer || 1);
-          dirY = (player.y - z.y) / (distToPlayer || 1);
+        if (distToPlayer < 140 && map.hasLineOfSight(z.x, z.y, nearestP.x, nearestP.y)) {
+          dirX = (nearestP.x - z.x) / (distToPlayer || 1);
+          dirY = (nearestP.y - z.y) / (distToPlayer || 1);
         } else {
           const flow = map.sampleFlow(z.x, z.y);
           if (flow.x !== 0 || flow.y !== 0) {
             dirX = flow.x;
             dirY = flow.y;
           } else {
-            dirX = (player.x - z.x) / (distToPlayer || 1);
-            dirY = (player.y - z.y) / (distToPlayer || 1);
+            dirX = (nearestP.x - z.x) / (distToPlayer || 1);
+            dirY = (nearestP.y - z.y) / (distToPlayer || 1);
           }
         }
 
-        // Slow slightly while climbing through broken windows
         let climbMult = 1;
         for (const e of map.entries) {
           if (e.type === 'window' && e.planks === 0 &&
@@ -1007,7 +1658,7 @@
         z.angle = Math.atan2(dirY, dirX);
       }
 
-      // Soft separation between zombies so hordes look natural
+      // Soft zombie separation
       for (let j = i - 1; j >= 0; j--) {
         const other = zombies[j];
         if (other.dead) continue;
@@ -1018,64 +1669,131 @@
         if (dSq > 0.01 && dSq < minDist * minDist) {
           const d = Math.sqrt(dSq);
           const push = (minDist - d) * 0.45;
-          const nx = dx / d;
-          const ny = dy / d;
-          z.x += nx * push;
-          z.y += ny * push;
-          other.x -= nx * push;
-          other.y -= ny * push;
+          z.x += (dx / d) * push;
+          z.y += (dy / d) * push;
+          other.x -= (dx / d) * push;
+          other.y -= (dy / d) * push;
         }
       }
 
       map.resolveCircleCollision(z, false);
 
-      // Melee bite player
-      const finalDist = Math.hypot(player.x - z.x, player.y - z.y);
-      if (finalDist < player.radius + z.radius + 5 && z.attackTimer <= 0) {
-        z.attackTimer = z.attackCd;
-        z.lungeAnim = 1;
-        damagePlayer(z.damage);
+      // Bite nearest standing player
+      if (nearestP) {
+        const fd = Math.hypot(nearestP.x - z.x, nearestP.y - z.y);
+        if (fd < nearestP.radius + z.radius + 5 && z.attackTimer <= 0) {
+          z.attackTimer = z.attackCd;
+          z.lungeAnim = 1;
+          damagePlayer(nearestP, z.damage);
+        }
       }
     }
 
     // Update Pickups
     for (let i = pickups.length - 1; i >= 0; i--) {
-      const p = pickups[i];
-      p.life -= dt;
-      if (p.life <= 0) {
+      const pk = pickups[i];
+      pk.life -= dt;
+      if (pk.life <= 0) {
         pickups.splice(i, 1);
         continue;
       }
-      if (Math.hypot(player.x - p.x, player.y - p.y) < player.radius + p.radius + 10) {
-        window.SFX.pickup();
-        if (p.kind === 'medkit') {
-          const heal = Math.min(player.maxHp - player.hp, 30);
-          player.hp += heal;
-          addFloatText(p.x, p.y - 16, `+${heal || 30} CAN`, '#34d399', 14);
-        } else if (p.kind === 'ammo') {
-          for (const id of window.WEAPON_ORDER) {
-            const wDef = window.WEAPONS_DATA[id];
-            const ws = player.weapons[id];
-            if (ws.unlocked && wDef.reserveMax !== Infinity) {
-              ws.reserve = Math.min(wDef.reserveMax, ws.reserve + Math.ceil(wDef.magSize * 1.5));
+      for (const p of players) {
+        if (p.dead || p.downed) continue;
+        if (Math.hypot(p.x - pk.x, p.y - pk.y) < p.radius + pk.radius + 10) {
+          playSfx('pickup');
+          if (pk.kind === 'medkit') {
+            const heal = Math.min(p.maxHp - p.hp, 30);
+            p.hp += heal;
+            addFloatText(pk.x, pk.y - 16, `+${heal || 30} CAN`, '#34d399', 14);
+          } else if (pk.kind === 'ammo') {
+            for (const wid of window.WEAPON_ORDER) {
+              const wDef = window.WEAPONS_DATA[wid];
+              const ws = p.weapons[wid];
+              if (ws.unlocked && wDef.reserveMax !== Infinity) {
+                ws.reserve = Math.min(wDef.reserveMax, ws.reserve + Math.ceil(wDef.magSize * 1.5));
+              }
             }
+            addFloatText(pk.x, pk.y - 16, '+MERMİ DOLDU', '#fbbf24', 14);
+          } else if (pk.kind === 'scrap') {
+            p.scrap += 45;
+            addFloatText(pk.x, pk.y - 16, '+45 HURDA', '#fbbf24', 14);
+          } else if (pk.kind === 'doubleDmg') {
+            p.doubleDmgTimer = 10;
+            addFloatText(pk.x, pk.y - 16, '2X HASAR (10sn)!', '#ef4444', 15);
+          } else if (pk.kind === 'frenzy') {
+            p.frenzyTimer = 10;
+            addFloatText(pk.x, pk.y - 16, 'HIZLI ATEŞ (10sn)!', '#38bdf8', 15);
           }
-          addFloatText(p.x, p.y - 16, '+MERMİ DOLDU', '#fbbf24', 14);
-        } else if (p.kind === 'scrap') {
-          scrap += 45;
-          addFloatText(p.x, p.y - 16, '+45 HURDA', '#fbbf24', 14);
-        } else if (p.kind === 'doubleDmg') {
-          player.doubleDmgTimer = 10;
-          addFloatText(p.x, p.y - 16, '2X HASAR (10sn)!', '#ef4444', 15);
-        } else if (p.kind === 'frenzy') {
-          player.frenzyTimer = 10;
-          addFloatText(p.x, p.y - 16, 'HIZLI ATEŞ (10sn)!', '#38bdf8', 15);
+          pickups.splice(i, 1);
+          break;
         }
-        pickups.splice(i, 1);
       }
     }
 
-    // Update Particles, Shells, Shockwaves, Slash Arcs, Lights, Float Texts
+    updateVisualEffects(dt);
+    updateCamera(dt, viewW, viewH);
+    updateHUD();
+
+    // Host broadcasts snapshots at 25Hz + batched FX
+    if (Net.mode === 'host') {
+      netStateTimer -= dt;
+      if (netStateTimer <= 0) {
+        netStateTimer = 0.04;
+        Net.broadcast(buildStatePacket());
+      }
+      if (fxQueue.length > 0) {
+        Net.broadcast({ t: 'fx', list: fxQueue });
+        fxQueue = [];
+      }
+    }
+  }
+
+  function updateClientMode(dt, viewW, viewH) {
+    const me = getMyPlayer();
+
+    // Smoothly interpolate players & zombies
+    const lerpFactor = Math.min(1, dt * 18);
+    for (const p of players) {
+      p.x += (p.tx - p.x) * lerpFactor;
+      p.y += (p.ty - p.y) * lerpFactor;
+      if (p.id === myPlayerId && !p.dead) {
+        p.angle = Math.atan2(mouse.worldY - p.y, mouse.worldX - p.x);
+      } else {
+        let diff = p.tAngle - p.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        p.angle += diff * lerpFactor;
+      }
+    }
+    for (const z of zombies) {
+      z.x += (z.tx - z.x) * lerpFactor;
+      z.y += (z.ty - z.y) * lerpFactor;
+    }
+
+    // Send input packet to Host at 30Hz
+    netInputTimer -= dt;
+    if (netInputTimer <= 0 && me) {
+      netInputTimer = 0.033;
+      Net.sendToHost({
+        t: 'input',
+        w: !chatTyping && !!(keys['KeyW'] || keys['ArrowUp']),
+        s: !chatTyping && !!(keys['KeyS'] || keys['ArrowDown']),
+        a: !chatTyping && !!(keys['KeyA'] || keys['ArrowLeft']),
+        d: !chatTyping && !!(keys['KeyD'] || keys['ArrowRight']),
+        e: !chatTyping && !!keys['KeyE'],
+        dn: !shopOpen && !chatTyping && mouse.down,
+        ang: Number(me.angle.toFixed(2)),
+        wx: Math.round(mouse.worldX),
+        wy: Math.round(mouse.worldY),
+      });
+    }
+
+    updateVisualEffects(dt);
+    updateCamera(dt, viewW, viewH);
+    updateHUD();
+  }
+
+  function updateVisualEffects(dt) {
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
       pt.x += pt.vx * dt;
@@ -1085,7 +1803,6 @@
       pt.life -= dt;
       if (pt.life <= 0) particles.splice(i, 1);
     }
-
     for (let i = shells.length - 1; i >= 0; i--) {
       const s = shells[i];
       s.x += s.vx * dt;
@@ -1097,38 +1814,41 @@
       s.life -= dt;
       if (s.life <= 0) shells.splice(i, 1);
     }
-
     for (let i = shockwaves.length - 1; i >= 0; i--) {
       const sw = shockwaves[i];
       sw.life -= dt;
       sw.radius = sw.maxRadius * (1 - sw.life / sw.maxLife);
       if (sw.life <= 0) shockwaves.splice(i, 1);
     }
-
     for (let i = slashArcs.length - 1; i >= 0; i--) {
       slashArcs[i].life -= dt;
       if (slashArcs[i].life <= 0) slashArcs.splice(i, 1);
     }
-
     for (let i = dynamicLights.length - 1; i >= 0; i--) {
       dynamicLights[i].life -= dt;
       if (dynamicLights[i].life <= 0) dynamicLights.splice(i, 1);
     }
-
     for (let i = floatTexts.length - 1; i >= 0; i--) {
       const ft = floatTexts[i];
       ft.y += ft.vy * dt;
       ft.life -= dt;
       if (ft.life <= 0) floatTexts.splice(i, 1);
     }
+  }
 
-    // Smooth camera with subtle mouse look-ahead + trauma shake
-    const lookX = (mouse.screenX - viewW / 2) * 0.12;
-    const lookY = (mouse.screenY - viewH / 2) * 0.12;
-    const targetCamX = Math.max(viewW * 0.35, Math.min(map.width - viewW * 0.35, player.x + lookX));
-    const targetCamY = Math.max(viewH * 0.35, Math.min(map.height - viewH * 0.35, player.y + lookY));
-    camera.x += (targetCamX - camera.x) * Math.min(1, dt * 8.5);
-    camera.y += (targetCamY - camera.y) * Math.min(1, dt * 8.5);
+  function updateCamera(dt, viewW, viewH) {
+    let focus = getMyPlayer();
+    if (focus && focus.dead) {
+      focus = players.find(p => !p.dead) || focus;
+    }
+    if (focus) {
+      const lookX = (mouse.screenX - viewW / 2) * 0.12;
+      const lookY = (mouse.screenY - viewH / 2) * 0.12;
+      const targetCamX = Math.max(viewW * 0.35, Math.min(map.width - viewW * 0.35, focus.x + lookX));
+      const targetCamY = Math.max(viewH * 0.35, Math.min(map.height - viewH * 0.35, focus.y + lookY));
+      camera.x += (targetCamX - camera.x) * Math.min(1, dt * 8.5);
+      camera.y += (targetCamY - camera.y) * Math.min(1, dt * 8.5);
+    }
 
     if (camera.shake > 0.1) {
       camera.shakeX = (Math.random() - 0.5) * camera.shake * 2;
@@ -1139,27 +1859,26 @@
       camera.shakeX = 0;
       camera.shakeY = 0;
     }
-
-    updateHUD();
   }
 
-  // Rendering
+  // ===== RENDERING =====
   function render() {
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const camX = (player ? camera.x : 840) + camera.shakeX;
-    const camY = (player ? camera.y : 580) + camera.shakeY;
+    const me = getMyPlayer();
+    const camX = (me ? camera.x : 840) + camera.shakeX;
+    const camY = (me ? camera.y : 580) + camera.shakeY;
 
     ctx.save();
     ctx.translate(w / 2 - camX, h / 2 - camY);
 
-    // 1. World Map (Yard, Floors, Furniture, Decals, Barricades, Walls)
-    const interact = state === 'playing' && player ? getNearestInteractable() : null;
+    // 1. World Map
+    const interact = state === 'playing' && me ? getNearestInteractableFor(me) : null;
     map.draw(ctx, gameTime, interact && interact.type === 'barricade' ? interact.target.id : null);
 
-    // 2. Spent Shell Casings
+    // 2. Shell Casings
     for (const s of shells) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, s.life);
@@ -1170,33 +1889,28 @@
       ctx.restore();
     }
 
-    // 3. Pickups
+    // 3. Pickups, Turrets, Grenades, Zombies
     for (const p of pickups) p.draw(ctx, gameTime);
-
-    // 4. Turrets
     for (const t of turrets) t.draw(ctx);
-
-    // 5. Grenades
     for (const g of grenades) g.draw(ctx, gameTime);
-
-    // 6. Zombies
     for (const z of zombies) z.draw(ctx, gameTime);
 
-    // 7. Player + Dash Ghosts
-    if (player) {
-      for (const gh of player.dashGhosts) {
+    // 4. All Players + Dash Ghosts
+    for (const p of players) {
+      if (p.dead) continue;
+      for (const gh of p.dashGhosts) {
         ctx.save();
         ctx.globalAlpha = (gh.life / 0.18) * 0.45;
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = COLORS[p.colorIdx % COLORS.length].tag;
         ctx.beginPath();
-        ctx.arc(gh.x, gh.y, player.radius, 0, Math.PI * 2);
+        ctx.arc(gh.x, gh.y, p.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
-      drawPlayer(ctx);
+      drawPlayer(ctx, p);
     }
 
-    // 8. Melee Slash Arcs
+    // 5. Slash Arcs
     for (const sl of slashArcs) {
       ctx.save();
       const alpha = sl.life / sl.maxLife;
@@ -1209,20 +1923,25 @@
       ctx.restore();
     }
 
-    // 9. Bullets (with tracer tails)
-    for (const b of bullets) {
+    // 6. Bullets
+    const activeBullets = Net.mode === 'client' ? clientBullets : bullets;
+    for (const b of activeBullets) {
       ctx.save();
       ctx.strokeStyle = b.color;
       ctx.lineWidth = b.width;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(b.prevX - b.vx * 0.015, b.prevY - b.vy * 0.015);
+      if (b.vx !== undefined) {
+        ctx.moveTo(b.prevX - b.vx * 0.015, b.prevY - b.vy * 0.015);
+      } else {
+        ctx.moveTo(b.prevX, b.prevY);
+      }
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 10. Shockwaves & Particles
+    // 7. Shockwaves & Particles
     for (const sw of shockwaves) {
       ctx.save();
       ctx.globalAlpha = sw.life / sw.maxLife;
@@ -1233,7 +1952,6 @@
       ctx.stroke();
       ctx.restore();
     }
-
     for (const pt of particles) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
@@ -1244,7 +1962,7 @@
       ctx.restore();
     }
 
-    // 11. Exterior Rain Streaks (ONLY outside the house roof footprint!)
+    // 8. Rain outside house
     ctx.save();
     ctx.strokeStyle = 'rgba(180, 210, 255, 0.22)';
     ctx.lineWidth = 1.2;
@@ -1260,12 +1978,56 @@
 
     ctx.restore();
 
-    // 12. Atmospheric Night Lighting + Dynamic Flashlight Cone
+    // 9. Atmospheric Night Lighting + ALL Standing Players' Flashlights!
     renderLighting(camX, camY, w, h);
 
-    // 13. Floating Damage / Scrap Numbers (rendered bright over lighting!)
+    // 10. Bright World Overlays (Name tags, Revive Rings, Float Texts, Breach Alerts)
     ctx.save();
     ctx.translate(w / 2 - camX, h / 2 - camY);
+
+    for (const p of players) {
+      if (p.dead) continue;
+      if (isOnline()) {
+        const pal = COLORS[p.colorIdx % COLORS.length];
+        ctx.save();
+        ctx.font = '800 11px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+        const label = p.downed ? `🩸 ${p.name} (${Math.ceil(p.bleedTimer)}s)` : p.name;
+        ctx.strokeText(label, p.x, p.y - 28);
+        ctx.fillStyle = p.downed ? '#fca5a5' : pal.tag;
+        ctx.fillText(label, p.x, p.y - 28);
+
+        // Mini HP bar for teammates
+        if (p.id !== myPlayerId && !p.downed) {
+          ctx.fillStyle = 'rgba(0,0,0,0.7)';
+          ctx.fillRect(p.x - 18, p.y - 22, 36, 4);
+          ctx.fillStyle = pal.tag;
+          ctx.fillRect(p.x - 18, p.y - 22, 36 * Math.max(0, p.hp / p.maxHp), 4);
+        }
+
+        // Downed pulsing circle + Revive progress arc
+        if (p.downed) {
+          const pulse = 0.55 + Math.sin(gameTime * 9) * 0.35;
+          ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 24, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (p.reviveProg > 0) {
+            ctx.strokeStyle = '#10b981';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 29, -Math.PI / 2, -Math.PI / 2 + p.reviveProg * Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
     for (const ft of floatTexts) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
@@ -1279,7 +2041,6 @@
       ctx.restore();
     }
 
-    // Entry Breach Alert Badges (pulsing exclamation at attacked/broken entries)
     if (state === 'playing') {
       for (const e of map.entries) {
         if (e.attackFlash > 0.1 || e.planks === 0) {
@@ -1299,73 +2060,70 @@
         }
       }
     }
+
     ctx.restore();
 
-    // 14. Custom Tactical Crosshair
-    if (state === 'playing') {
+    if (state === 'playing' && !shopOpen) {
       drawCrosshair(ctx);
     }
   }
 
-  function drawPlayer(ctx) {
-    const wDef = window.WEAPONS_DATA[player.weaponId];
+  function drawPlayer(ctx, p) {
+    const wDef = window.WEAPONS_DATA[p.weaponId] || window.WEAPONS_DATA.pistol;
+    const pal = COLORS[p.colorIdx % COLORS.length];
     ctx.save();
-    ctx.translate(player.x, player.y);
+    ctx.translate(p.x, p.y);
 
-    // Invulnerability blink
-    if (player.invuln > 0 && Math.floor(gameTime * 22) % 2 === 0 && player.dashTimer <= 0) {
+    if (p.invuln > 0 && Math.floor(gameTime * 22) % 2 === 0 && p.dashTimer <= 0) {
       ctx.globalAlpha = 0.55;
     }
 
-    ctx.rotate(player.angle);
+    ctx.rotate(p.angle);
 
-    // Drop shadow
+    // Shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
     ctx.beginPath();
     ctx.ellipse(-2, 4, 16, 14, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Shoulders / Tactical Jacket
-    ctx.fillStyle = '#2563eb';
-    ctx.strokeStyle = '#1e3a8a';
+    // Jacket
+    ctx.fillStyle = p.downed ? '#7f1d1d' : pal.fill;
+    ctx.strokeStyle = p.downed ? '#fca5a5' : pal.stroke;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(-2, 0, 12, 15, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Hands & Weapon
-    ctx.fillStyle = '#f1c27d';
-    ctx.beginPath();
-    ctx.arc(10, 7, 4.5, 0, Math.PI * 2);
-    ctx.arc(14, 2, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Gun body
-    ctx.fillStyle = wDef.color;
-    ctx.fillRect(6, -1, wDef.barrelLen, 6);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(wDef.barrelLen + 2, 0.5, 6, 3);
-
-    // Muzzle flash star
-    if (player.muzzleFlash > 0) {
-      ctx.fillStyle = '#fef08a';
+    if (!p.downed) {
+      ctx.fillStyle = '#f1c27d';
       ctx.beginPath();
-      ctx.arc(wDef.barrelLen + 10, 2, wDef.muzzleSize * 0.45, 0, Math.PI * 2);
+      ctx.arc(10, 7, 4.5, 0, Math.PI * 2);
+      ctx.arc(14, 2, 4.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#fb923c';
-      ctx.beginPath();
-      ctx.arc(wDef.barrelLen + 14, 2, wDef.muzzleSize * 0.25, 0, Math.PI * 2);
-      ctx.fill();
+
+      ctx.fillStyle = wDef.color;
+      ctx.fillRect(6, -1, wDef.barrelLen, 6);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(wDef.barrelLen + 2, 0.5, 6, 3);
+
+      if (p.muzzleFlash > 0) {
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(wDef.barrelLen + 10, 2, wDef.muzzleSize * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.arc(wDef.barrelLen + 14, 2, wDef.muzzleSize * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    // Head
+    // Head & Cap
     ctx.fillStyle = '#f1c27d';
     ctx.beginPath();
     ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
     ctx.fill();
-
-    // Dark hair / beanie cap
     ctx.fillStyle = '#1e293b';
     ctx.beginPath();
     ctx.arc(-2, 0, 9, Math.PI * 0.55, Math.PI * 1.45);
@@ -1373,19 +2131,18 @@
 
     ctx.restore();
 
-    // Reload progress ring around player
-    if (player.reloading) {
-      const progress = 1 - player.reloadTimer / player.reloadTotal;
+    if (p.reloading && !p.downed) {
+      const progress = Net.mode === 'client' ? (p.reloadPct || 0) : (1 - p.reloadTimer / Math.max(0.01, p.reloadTotal));
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(player.x, player.y, 24, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 24, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = '#fbbf24';
       ctx.beginPath();
-      ctx.arc(player.x, player.y, 24, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+      ctx.arc(p.x, p.y, 24, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -1400,7 +2157,6 @@
       lightCanvas.height = lh;
     }
 
-    // Base night ambient (readable deep moonlight blue — never frustratingly blind!)
     lightCtx.globalCompositeOperation = 'source-over';
     lightCtx.fillStyle = '#62738c';
     lightCtx.fillRect(0, 0, lw, lh);
@@ -1424,36 +2180,36 @@
       lightCtx.fill();
     }
 
-    // Player aura + directional flashlight cone
-    if (player) {
-      // Soft self glow
-      const selfG = lightCtx.createRadialGradient(player.x, player.y, 10, player.x, player.y, 140);
-      selfG.addColorStop(0, 'rgba(255, 248, 225, 0.65)');
+    // EVERY standing player's aura & flashlight cone!
+    for (const p of players) {
+      if (p.dead) continue;
+      const selfG = lightCtx.createRadialGradient(p.x, p.y, 10, p.x, p.y, 130);
+      selfG.addColorStop(0, 'rgba(255, 248, 225, 0.6)');
       selfG.addColorStop(1, 'rgba(0, 0, 0, 0)');
       lightCtx.fillStyle = selfG;
       lightCtx.beginPath();
-      lightCtx.arc(player.x, player.y, 140, 0, Math.PI * 2);
+      lightCtx.arc(p.x, p.y, 130, 0, Math.PI * 2);
       lightCtx.fill();
 
-      // Flashlight beam cone
-      lightCtx.save();
-      lightCtx.translate(player.x, player.y);
-      lightCtx.rotate(player.angle);
-      const beamLen = 410;
-      const beamG = lightCtx.createRadialGradient(16, 0, 8, 16, 0, beamLen);
-      beamG.addColorStop(0, 'rgba(255, 250, 220, 0.85)');
-      beamG.addColorStop(0.55, 'rgba(235, 245, 255, 0.36)');
-      beamG.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      lightCtx.fillStyle = beamG;
-      lightCtx.beginPath();
-      lightCtx.moveTo(10, 0);
-      lightCtx.arc(10, 0, beamLen, -0.34, 0.34);
-      lightCtx.closePath();
-      lightCtx.fill();
-      lightCtx.restore();
+      if (!p.downed) {
+        lightCtx.save();
+        lightCtx.translate(p.x, p.y);
+        lightCtx.rotate(p.angle);
+        const beamLen = 400;
+        const beamG = lightCtx.createRadialGradient(16, 0, 8, 16, 0, beamLen);
+        beamG.addColorStop(0, 'rgba(255, 250, 220, 0.82)');
+        beamG.addColorStop(0.55, 'rgba(235, 245, 255, 0.34)');
+        beamG.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        lightCtx.fillStyle = beamG;
+        lightCtx.beginPath();
+        lightCtx.moveTo(10, 0);
+        lightCtx.arc(10, 0, beamLen, -0.34, 0.34);
+        lightCtx.closePath();
+        lightCtx.fill();
+        lightCtx.restore();
+      }
     }
 
-    // Dynamic lights (muzzle flash, explosions)
     for (const dl of dynamicLights) {
       const a = dl.life / dl.maxLife;
       const g = lightCtx.createRadialGradient(dl.x, dl.y, 4, dl.x, dl.y, dl.radius);
@@ -1468,7 +2224,6 @@
       lightCtx.restore();
     }
 
-    // Exploder zombie eerie green glow
     for (const z of zombies) {
       if (!z.explodes) continue;
       const g = lightCtx.createRadialGradient(z.x, z.y, 4, z.x, z.y, 70);
@@ -1482,7 +2237,6 @@
 
     lightCtx.restore();
 
-    // Composite lighting onto main canvas
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
     ctx.drawImage(lightCanvas, 0, 0, w, h);
@@ -1490,13 +2244,14 @@
   }
 
   function drawCrosshair(ctx) {
+    const me = getMyPlayer();
     const x = mouse.screenX;
     const y = mouse.screenY;
     const gap = 6 + crosshairSpread * 0.5;
     const len = 8;
 
     ctx.save();
-    ctx.strokeStyle = player.reloading ? '#fbbf24' : 'rgba(255, 255, 255, 0.9)';
+    ctx.strokeStyle = (me && me.reloading) ? '#fbbf24' : 'rgba(255, 255, 255, 0.9)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(x - gap - len, y); ctx.lineTo(x - gap, y);
@@ -1512,14 +2267,16 @@
     ctx.restore();
   }
 
-  // HUD & Shop UI
+  // ===== HUD & SHOP UI =====
   function buildWeaponHotbar() {
+    const me = getMyPlayer();
+    if (!me) return;
     dom.weaponHotbar.innerHTML = '';
     for (const id of window.WEAPON_ORDER) {
       const def = window.WEAPONS_DATA[id];
-      const st = player.weapons[id];
+      const st = me.weapons[id];
       const slot = document.createElement('div');
-      slot.className = `weapon-slot${player.weaponId === id ? ' active' : ''}${!st.unlocked ? ' locked' : ''}`;
+      slot.className = `weapon-slot${me.weaponId === id ? ' active' : ''}${!st.unlocked ? ' locked' : ''}`;
       slot.dataset.id = id;
       slot.innerHTML = `
         <div class="ws-top"><span>[${def.slot}]</span><span>${st.unlocked ? '' : '🔒'}</span></div>
@@ -1527,67 +2284,116 @@
         <div class="ws-ammo">${st.unlocked ? `${st.mag} / ${st.reserve === Infinity ? '∞' : st.reserve}` : `${def.cost} ⚙`}</div>
       `;
       slot.addEventListener('click', () => {
-        if (state === 'playing' && st.unlocked) switchWeapon(id);
+        if (state === 'playing' && st.unlocked) requestSwitchWeapon(id);
       });
       dom.weaponHotbar.appendChild(slot);
     }
   }
 
   function updateHUD() {
-    if (!player) return;
+    const me = getMyPlayer();
+    if (!me) return;
 
-    // HP
-    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+    // Vitals
+    const hpPct = Math.max(0, Math.min(100, (me.hp / me.maxHp) * 100));
     dom.hpBar.style.width = `${hpPct}%`;
     dom.hpBar.classList.toggle('healthy', hpPct > 55);
     dom.hpBar.classList.toggle('warn', hpPct <= 55 && hpPct > 28);
-    dom.hpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+    dom.hpText.textContent = me.dead ? 'ÖLDÜ (Sonraki Dalga)' : (me.downed ? `YARALI (${Math.ceil(me.bleedTimer)}s)` : `${Math.ceil(me.hp)} / ${me.maxHp}`);
 
-    // Dash bar
-    const dashPct = player.dashCd <= 0 ? 100 : (1 - player.dashCd / player.dashMaxCd) * 100;
+    const dashPct = Net.mode === 'client'
+      ? (me.dashPct != null ? me.dashPct * 100 : 100)
+      : (me.dashCd <= 0 ? 100 : (1 - me.dashCd / me.dashMaxCd) * 100);
     dom.dashBar.style.width = `${dashPct}%`;
 
-    // Currencies & Wave
-    dom.scrapCount.textContent = scrap;
-    dom.killCount.textContent = kills;
-    dom.scoreCount.textContent = score;
+    dom.scrapCount.textContent = me.scrap;
+    dom.killCount.textContent = isOnline() ? teamKills : me.kills;
+    dom.scoreCount.textContent = teamScore;
     dom.waveNumber.textContent = wave;
-    const remaining = zombies.length + spawnQueue.length;
-    dom.zombiesLeft.textContent = remaining;
+    dom.zombiesLeft.textContent = Net.mode === 'client' ? clientRemainingZombies : (zombies.length + spawnQueue.length);
 
-    // Active Buff Badge
-    if (player.doubleDmgTimer > 0) {
+    // Downed Banner
+    if (me.downed && !me.dead) {
+      dom.downedBanner.classList.remove('hidden');
+      dom.downedSub.textContent = `Takım arkadaşın seni [E] ile kaldırabilir — ${Math.ceil(me.bleedTimer)} sn`;
+    } else if (me.dead && state === 'playing') {
+      dom.downedBanner.classList.remove('hidden');
+      dom.downedSub.textContent = 'Takım arkadaşlarını izliyorsun — sonraki dalgada tekrar doğacaksın!';
+    } else {
+      dom.downedBanner.classList.add('hidden');
+    }
+
+    // Context Prompt
+    const inter = state === 'playing' ? getNearestInteractableFor(me) : null;
+    if (inter) {
+      dom.contextPrompt.classList.remove('hidden');
+      if (inter.type === 'revive') {
+        dom.contextPromptText.textContent = `${inter.target.name} Kaldır (Basılı Tut)`;
+      } else if (inter.type === 'barricade') {
+        const e = inter.target;
+        dom.contextPromptText.textContent = `${e.name} Onar (${e.planks}/${e.maxPlanks}) [+10 Hurda]`;
+      } else {
+        dom.contextPromptText.textContent = 'Tezgahı Aç (Silah & Geliştirme)';
+      }
+    } else {
+      dom.contextPrompt.classList.add('hidden');
+    }
+
+    // Buff badge
+    if (me.doubleDmgTimer > 0) {
       dom.activeBuffBadge.classList.remove('hidden');
-      dom.activeBuffText.textContent = `2X HASAR ${Math.ceil(player.doubleDmgTimer)}s`;
-    } else if (player.frenzyTimer > 0) {
+      dom.activeBuffText.textContent = `2X HASAR ${Math.ceil(me.doubleDmgTimer)}s`;
+    } else if (me.frenzyTimer > 0) {
       dom.activeBuffBadge.classList.remove('hidden');
-      dom.activeBuffText.textContent = `⚡ HIZLI ATEŞ ${Math.ceil(player.frenzyTimer)}s`;
+      dom.activeBuffText.textContent = `⚡ HIZLI ATEŞ ${Math.ceil(me.frenzyTimer)}s`;
     } else {
       dom.activeBuffBadge.classList.add('hidden');
     }
 
-    // Barricade summary dots
+    // Online Squad Panel + Room Pill + Chat
+    const online = isOnline();
+    dom.squadPanel.classList.toggle('hidden', !online);
+    dom.btnRoomCopy.classList.toggle('hidden', !online);
+    dom.chatBox.classList.toggle('hidden', !online);
+    if (online) {
+      dom.hudRoomCode.textContent = Net.roomCode;
+      dom.hudPing.textContent = Net.mode === 'host' ? 'HOST' : `${Net.pingMs || '--'} ms`;
+      dom.squadList.innerHTML = players.map(p => {
+        const pal = COLORS[p.colorIdx % COLORS.length];
+        const pct = Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100));
+        const stTxt = p.dead ? 'ÖLDÜ' : (p.downed ? `YARALI` : `${Math.ceil(p.hp)}`);
+        return `<div class="squad-row">
+          <span class="squad-dot" style="background:${pal.tag}"></span>
+          <span class="squad-name" style="color:${p.id === myPlayerId ? '#fff' : '#cbd5e1'}">${escapeHtml(p.name)}</span>
+          <div class="squad-hp-track"><div class="squad-hp-fill${p.downed ? ' downed' : ''}" style="width:${p.dead ? 0 : pct}%"></div></div>
+          <span class="squad-status">${stTxt}</span>
+        </div>`;
+      }).join('');
+    }
+
+    // Barricade Dots
     dom.barricadeSummary.innerHTML = map.entries.map(e => {
       const cls = e.planks === 0 ? 'broken' : (e.planks < e.maxPlanks ? 'damaged' : '');
       return `<span class="b-dot ${cls}" title="${e.name}: ${e.planks}/${e.maxPlanks}"></span>`;
     }).join('');
 
     // Utilities
-    dom.grenadeCount.textContent = player.grenades;
-    dom.turretCount.textContent = player.turretKits;
-    dom.slotGrenade.classList.toggle('empty', player.grenades <= 0);
-    dom.slotTurret.classList.toggle('empty', player.turretKits <= 0);
-    dom.cdMelee.style.height = player.meleeCd > 0 ? `${(player.meleeCd / player.meleeMaxCd) * 100}%` : '0%';
+    dom.grenadeCount.textContent = me.grenades;
+    dom.turretCount.textContent = me.turretKits;
+    dom.slotGrenade.classList.toggle('empty', me.grenades <= 0);
+    dom.slotTurret.classList.toggle('empty', me.turretKits <= 0);
+    const meleeRatio = Net.mode === 'client' ? (me.meleePct || 0) : (me.meleeCd > 0 ? me.meleeCd / me.meleeMaxCd : 0);
+    dom.cdMelee.style.height = `${meleeRatio * 100}%`;
 
     // Active Weapon Ammo
-    const wDef = window.WEAPONS_DATA[player.weaponId];
-    const wSt = player.weapons[player.weaponId];
+    const wDef = window.WEAPONS_DATA[me.weaponId] || window.WEAPONS_DATA.pistol;
+    const wSt = me.weapons[me.weaponId];
     dom.activeWeaponName.textContent = wDef.name;
     dom.ammoMag.textContent = wSt.mag;
     dom.ammoReserve.textContent = wSt.reserve === Infinity ? '∞' : wSt.reserve;
     dom.ammoReadout.classList.toggle('low', wSt.mag <= Math.ceil(wDef.magSize * 0.25));
 
-    if (player.reloading) {
+    if (me.reloading) {
       dom.reloadHint.textContent = 'ŞARJÖR DEĞİŞİYOR...';
       dom.reloadHint.classList.add('reloading');
     } else if (wSt.mag === 0 && wSt.reserve === 0) {
@@ -1598,12 +2404,10 @@
       dom.reloadHint.classList.remove('reloading');
     }
 
-    // Refresh hotbar ammo numbers smoothly
     const slots = dom.weaponHotbar.children;
     for (let i = 0; i < slots.length; i++) {
-      const id = window.WEAPON_ORDER[i];
-      const st = player.weapons[id];
-      const def = window.WEAPONS_DATA[id];
+      const wid = window.WEAPON_ORDER[i];
+      const st = me.weapons[wid];
       const ammoEl = slots[i].querySelector('.ws-ammo');
       if (ammoEl && st.unlocked) {
         ammoEl.textContent = `${st.mag} / ${st.reserve === Infinity ? '∞' : st.reserve}`;
@@ -1611,24 +2415,42 @@
     }
   }
 
-  function renderShop() {
-    dom.shopScrapCount.textContent = scrap;
+  function requestBuy(category, id) {
+    const me = getMyPlayer();
+    if (!me) return;
+    if (isAuthority()) {
+      if (processShopBuy(me, category, id)) {
+        buildWeaponHotbar();
+        renderShop();
+        updateHUD();
+      }
+    } else {
+      Net.sendToHost({ t: 'action', act: 'buy', cat: category, id });
+    }
+  }
 
-    // 1. Weapons
+  function renderShop() {
+    const me = getMyPlayer();
+    if (!me) return;
+    dom.shopScrapCount.textContent = me.scrap;
+    dom.shopSubText.textContent = isOnline()
+      ? 'Online Co-op: Mağaza açıkken oyun devam eder — takım arkadaşların seni korusun!'
+      : 'Oyun duraklatıldı — Hurdalarınla silah, mühimmat ve geliştirme al.';
+
+    // Weapons
     dom.shopWeapons.innerHTML = '';
     for (const id of window.WEAPON_ORDER) {
       const def = window.WEAPONS_DATA[id];
-      const st = player.weapons[id];
+      const st = me.weapons[id];
       const card = document.createElement('div');
       card.className = 'shop-item';
 
       let btnText = '';
       let disabled = false;
       let btnCls = 'shop-buy-btn';
-
       if (!st.unlocked) {
         btnText = `Satın Al (${def.cost} ⚙)`;
-        disabled = scrap < def.cost;
+        disabled = me.scrap < def.cost;
       } else if (def.reserveMax === Infinity) {
         btnText = 'Sahipsin (Sınırsız)';
         disabled = true;
@@ -1639,7 +2461,7 @@
         btnCls += ' owned';
       } else {
         btnText = `+${def.ammoPack} Mermi (${def.ammoCost} ⚙)`;
-        disabled = scrap < def.ammoCost;
+        disabled = me.scrap < def.ammoCost;
       }
 
       card.innerHTML = `
@@ -1652,104 +2474,39 @@
         </div>
         <button class="${btnCls}" ${disabled ? 'disabled' : ''}>${btnText}</button>
       `;
-
-      card.querySelector('button').addEventListener('click', () => {
-        if (!st.unlocked && scrap >= def.cost) {
-          scrap -= def.cost;
-          st.unlocked = true;
-          st.mag = def.magSize;
-          st.reserve = def.reserveMax === Infinity ? Infinity : Math.round(def.reserveMax * 0.7);
-          player.weaponId = id;
-          player.reloading = false;
-          window.SFX.buy();
-          buildWeaponHotbar();
-          renderShop();
-          updateHUD();
-        } else if (st.unlocked && def.ammoCost && scrap >= def.ammoCost && st.reserve < def.reserveMax) {
-          scrap -= def.ammoCost;
-          st.reserve = Math.min(def.reserveMax, st.reserve + def.ammoPack);
-          window.SFX.buy();
-          renderShop();
-          updateHUD();
-        }
-      });
-
+      card.querySelector('button').addEventListener('click', () => requestBuy('weapon', id));
       dom.shopWeapons.appendChild(card);
     }
 
-    // 2. Supplies & Defense
+    // Supplies
     const supplies = [
-      {
-        title: 'İlk Yardım Kiti',
-        desc: 'Canını +50 yeniler.',
-        cost: 45,
-        canBuy: () => player.hp < player.maxHp,
-        fullLabel: 'Can Dolu',
-        action: () => { player.hp = Math.min(player.maxHp, player.hp + 50); },
-      },
-      {
-        title: 'El Bombası (+2)',
-        desc: 'G tuşu ile fırlatılır, geniş alanda zombileri patlatır.',
-        cost: 55,
-        canBuy: () => player.grenades < 6,
-        fullLabel: 'Maks (6)',
-        action: () => { player.grenades = Math.min(6, player.grenades + 2); },
-      },
-      {
-        title: 'Otomatik Taret (+1)',
-        desc: 'T tuşu ile eve kur! Yaklaşan zombileri otomatik vurur.',
-        cost: 135,
-        canBuy: () => player.turretKits < 3,
-        fullLabel: 'Maks (3)',
-        action: () => { player.turretKits++; },
-      },
-      {
-        title: 'Tüm Barikatları Onar',
-        desc: 'Evin 6 pencere ve kapısını anında tam barikatlar!',
-        cost: 75,
-        canBuy: () => map.entries.some(e => e.planks < e.maxPlanks),
-        fullLabel: 'Hepsi Sağlam',
-        action: () => {
-          for (const e of map.entries) {
-            e.planks = e.maxPlanks;
-            e.currentPlankHp = e.hpPerPlank;
-          }
-          map.updateFlowField(player.x, player.y);
-        },
-      },
+      { id: 'medkit', title: 'İlk Yardım Kiti', desc: 'Canını +50 yeniler.', cost: 45, canBuy: () => me.hp < me.maxHp, fullLabel: 'Can Dolu' },
+      { id: 'grenade', title: 'El Bombası (+2)', desc: 'G tuşu ile fırlatılır, geniş alanda zombileri patlatır.', cost: 55, canBuy: () => me.grenades < 6, fullLabel: 'Maks (6)' },
+      { id: 'turret', title: 'Otomatik Taret (+1)', desc: 'T tuşu ile eve kur! Yaklaşan zombileri otomatik vurur.', cost: 135, canBuy: () => me.turretKits < 3, fullLabel: 'Maks (3)' },
+      { id: 'repairAll', title: 'Tüm Barikatları Onar', desc: 'Evin 6 pencere ve kapısını anında tam barikatlar!', cost: 75, canBuy: () => map.entries.some(e => e.planks < e.maxPlanks), fullLabel: 'Hepsi Sağlam' },
     ];
-
     dom.shopSupplies.innerHTML = '';
     for (const sup of supplies) {
       const card = document.createElement('div');
       card.className = 'shop-item';
       const can = sup.canBuy();
-      const disabled = !can || scrap < sup.cost;
       card.innerHTML = `
         <div>
           <div class="shop-item-top"><span class="shop-item-title">${sup.title}</span></div>
           <p class="shop-item-desc">${sup.desc}</p>
         </div>
-        <button class="shop-buy-btn${!can ? ' owned' : ''}" ${disabled ? 'disabled' : ''}>
+        <button class="shop-buy-btn${!can ? ' owned' : ''}" ${!can || me.scrap < sup.cost ? 'disabled' : ''}>
           ${can ? `Satın Al (${sup.cost} ⚙)` : sup.fullLabel}
         </button>
       `;
-      card.querySelector('button').addEventListener('click', () => {
-        if (sup.canBuy() && scrap >= sup.cost) {
-          scrap -= sup.cost;
-          sup.action();
-          window.SFX.buy();
-          renderShop();
-          updateHUD();
-        }
-      });
+      card.querySelector('button').addEventListener('click', () => requestBuy('supply', sup.id));
       dom.shopSupplies.appendChild(card);
     }
 
-    // 3. Permanent Upgrades
+    // Upgrades
     dom.shopUpgrades.innerHTML = '';
     for (const up of window.UPGRADES_CATALOG) {
-      const lvl = upgrades[up.id] || 0;
+      const lvl = me.upgrades[up.id] || 0;
       const maxed = lvl >= up.maxLevel;
       const cost = up.baseCost + lvl * up.stepCost;
       const card = document.createElement('div');
@@ -1762,58 +2519,318 @@
           </div>
           <p class="shop-item-desc">${up.desc}</p>
         </div>
-        <button class="shop-buy-btn${maxed ? ' owned' : ''}" ${maxed || scrap < cost ? 'disabled' : ''}>
+        <button class="shop-buy-btn${maxed ? ' owned' : ''}" ${maxed || me.scrap < cost ? 'disabled' : ''}>
           ${maxed ? 'MAKS SEVİYE' : `Yükselt (${cost} ⚙)`}
         </button>
       `;
-      card.querySelector('button').addEventListener('click', () => {
-        if (!maxed && scrap >= cost) {
-          scrap -= cost;
-          upgrades[up.id] = lvl + 1;
-          if (up.id === 'maxHp') {
-            player.maxHp += 25;
-            player.hp = Math.min(player.maxHp, player.hp + 25);
-          } else if (up.id === 'barricade') {
-            map.upgradeBarricades(upgrades.barricade);
-          }
-          window.SFX.buy();
-          renderShop();
-          updateHUD();
-        }
-      });
+      card.querySelector('button').addEventListener('click', () => requestBuy('upgrade', up.id));
       dom.shopUpgrades.appendChild(card);
     }
   }
 
   function openShop() {
     if (state !== 'playing' && state !== 'paused') return;
-    state = 'shop';
+    if (state === 'paused') {
+      dom.pauseScreen.classList.add('hidden');
+      state = 'playing';
+    }
+    shopOpen = true;
     mouse.down = false;
-    dom.pauseScreen.classList.add('hidden');
     dom.shopScreen.classList.remove('hidden');
     renderShop();
   }
 
   function closeShop() {
-    if (state !== 'shop') return;
+    if (!shopOpen) return;
+    shopOpen = false;
     dom.shopScreen.classList.add('hidden');
-    state = 'playing';
   }
 
   function togglePause() {
+    if (shopOpen) { closeShop(); return; }
     if (state === 'playing') {
-      state = 'paused';
       mouse.down = false;
-      dom.pauseScreen.classList.remove('hidden');
+      dom.pauseTitle.textContent = isOnline() ? 'ONLINE MENÜ' : 'OYUN DURAKLATILDI';
+      dom.btnRestartPause.classList.toggle('hidden', Net.mode === 'client');
+      if (!isOnline()) state = 'paused';
+      dom.pauseScreen.classList.toggle('hidden');
     } else if (state === 'paused') {
       dom.pauseScreen.classList.add('hidden');
       state = 'playing';
-    } else if (state === 'shop') {
-      closeShop();
     }
   }
 
-  // Input Handlers
+  // ===== ACTION DISPATCHERS (handles Solo/Host locally & forwards Client to Host) =====
+  function requestSwitchWeapon(id) {
+    if (isAuthority()) switchWeaponFor(getMyPlayer(), id);
+    else Net.sendToHost({ t: 'action', act: 'weapon', id });
+  }
+
+  function requestReload() {
+    if (isAuthority()) startReloadFor(getMyPlayer());
+    else Net.sendToHost({ t: 'action', act: 'reload' });
+  }
+
+  function requestDash() {
+    const dx = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+    const dy = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
+    if (isAuthority()) doDashFor(getMyPlayer(), dx, dy);
+    else Net.sendToHost({ t: 'action', act: 'dash', dx, dy });
+  }
+
+  function requestMelee() {
+    if (isAuthority()) doMeleeFor(getMyPlayer());
+    else Net.sendToHost({ t: 'action', act: 'melee' });
+  }
+
+  function requestGrenade() {
+    if (isAuthority()) throwGrenadeFor(getMyPlayer(), mouse.worldX, mouse.worldY);
+    else Net.sendToHost({ t: 'action', act: 'grenade', wx: Math.round(mouse.worldX), wy: Math.round(mouse.worldY) });
+  }
+
+  function requestTurret() {
+    if (isAuthority()) deployTurretFor(getMyPlayer());
+    else Net.sendToHost({ t: 'action', act: 'turret' });
+  }
+
+  function requestSkipWave() {
+    if (!intermission) return;
+    if (isAuthority()) startWave(wave + 1);
+    else Net.sendToHost({ t: 'action', act: 'skipWave' });
+  }
+
+  // ===== ONLINE LOBBY & NET EVENT BINDINGS =====
+  function setLobbyStatus(msg, type = 'info') {
+    dom.lobbyStatus.textContent = msg;
+    dom.lobbyStatus.className = `lobby-status ${type}`;
+    dom.lobbyStatus.classList.remove('hidden');
+  }
+
+  function renderLobbyPlayers(list, code, isHost) {
+    dom.lobbySetup.classList.add('hidden');
+    dom.lobbyRoom.classList.remove('hidden');
+    dom.lobbyRoomCode.textContent = code;
+    dom.lobbyPlayerCount.textContent = `${list.length} / 4`;
+    dom.btnLobbyStart.classList.toggle('hidden', !isHost);
+    dom.lobbyGuestWait.classList.toggle('hidden', isHost);
+
+    dom.lobbyPlayerList.innerHTML = list.map(lp => {
+      const pal = COLORS[lp.colorIdx % COLORS.length];
+      return `<div class="lobby-player-row">
+        <div class="lp-left">
+          <span class="squad-dot" style="background:${pal.tag}; width:12px; height:12px;"></span>
+          <span>${escapeHtml(lp.name)} ${lp.id === Net.myId ? '(Sen)' : ''}</span>
+        </div>
+        ${lp.isHost ? '<span class="lp-badge">👑 KURUCU</span>' : '<span class="lp-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7">HAZIR</span>'}
+      </div>`;
+    }).join('');
+  }
+
+  function getInviteUrl() {
+    const base = window.location.origin + window.location.pathname;
+    return `${base}?oda=${Net.roomCode}`;
+  }
+
+  async function copyText(str, btn, originalLabel) {
+    try {
+      await navigator.clipboard.writeText(str);
+      btn.textContent = '✓ Kopyalandı!';
+      setTimeout(() => { btn.textContent = originalLabel; }, 1600);
+    } catch (_) {
+      window.prompt('Kopyalamak için Ctrl+C yap:', str);
+    }
+  }
+
+  Net.on('status', (msg, type) => setLobbyStatus(msg, type));
+  Net.on('lobby', (list, code, isHost) => {
+    renderLobbyPlayers(list, code, isHost);
+  });
+
+  Net.on('playerJoin', (info, conn) => {
+    sysChat(`🟢 ${info.name} odaya katıldı!`);
+    // Mid-game drop-in support!
+    if (state === 'playing' || state === 'gameover') {
+      const newP = createPlayer(info.id, info.name, info.colorIdx);
+      newP.scrap = 65 + (wave - 1) * 35;
+      players.push(newP);
+      conn.send({ t: 'start', roomCode: Net.roomCode });
+      setTimeout(() => {
+        if (state === 'playing') Net.sendTo(info.id, buildStatePacket());
+      }, 150);
+    }
+  });
+
+  Net.on('playerLeave', (info) => {
+    sysChat(`🔴 ${info.name} odadan ayrıldı.`);
+    if (state === 'playing') {
+      players = players.filter(p => p.id !== info.id);
+      if (players.length > 0) checkSquadGameOver();
+    }
+  });
+
+  Net.on('clientInput', (peerId, msg) => {
+    const p = players.find(pl => pl.id === peerId);
+    if (!p) return;
+    p.input.w = !!msg.w;
+    p.input.s = !!msg.s;
+    p.input.a = !!msg.a;
+    p.input.d = !!msg.d;
+    p.input.e = !!msg.e;
+    p.input.down = !!msg.dn;
+    p.input.angle = typeof msg.ang === 'number' ? msg.ang : p.input.angle;
+    p.input.wx = typeof msg.wx === 'number' ? msg.wx : p.x;
+    p.input.wy = typeof msg.wy === 'number' ? msg.wy : p.y;
+  });
+
+  Net.on('clientAction', (peerId, msg) => {
+    const p = players.find(pl => pl.id === peerId);
+    if (!p) return;
+    if (msg.act === 'fire') {
+      if (typeof msg.ang === 'number') {
+        p.input.angle = msg.ang;
+        p.angle = msg.ang;
+      }
+      fireWeaponFor(p);
+    } else if (msg.act === 'weapon') switchWeaponFor(p, msg.id);
+    else if (msg.act === 'reload') startReloadFor(p);
+    else if (msg.act === 'dash') doDashFor(p, msg.dx || 0, msg.dy || 0);
+    else if (msg.act === 'melee') doMeleeFor(p);
+    else if (msg.act === 'grenade') throwGrenadeFor(p, msg.wx, msg.wy);
+    else if (msg.act === 'turret') deployTurretFor(p);
+    else if (msg.act === 'buy') processShopBuy(p, msg.cat, msg.id);
+    else if (msg.act === 'skipWave' && intermission) startWave(wave + 1);
+  });
+
+  Net.on('gameStart', () => {
+    window.SFX.init();
+    myPlayerId = Net.myId;
+    map.clearDecals();
+    map.resetBarricades(0);
+    clientZombiesByUid.clear();
+    clientBullets = [];
+    players = Net.lobbyPlayers.map(lp => createPlayer(lp.id, lp.name, lp.colorIdx));
+    dom.startScreen.classList.add('hidden');
+    dom.lobbyScreen.classList.add('hidden');
+    dom.gameoverScreen.classList.add('hidden');
+    dom.pauseScreen.classList.add('hidden');
+    dom.shopScreen.classList.add('hidden');
+    dom.hud.classList.remove('hidden');
+    shopOpen = false;
+    state = 'playing';
+    buildWeaponHotbar();
+    updateHUD();
+  });
+
+  Net.on('state', (msg) => {
+    if (state === 'playing') applyClientState(msg);
+  });
+
+  Net.on('fx', (list) => {
+    if (state === 'playing') applyClientFxList(list);
+  });
+
+  Net.on('chat', (pkt) => {
+    appendChat(pkt.name, pkt.text, pkt.colorIdx);
+  });
+
+  Net.on('gameover', (msg) => {
+    triggerGameOver(msg);
+  });
+
+  Net.on('restart', () => {
+    map.clearDecals();
+    map.resetBarricades(0);
+    clientZombiesByUid.clear();
+    clientBullets = [];
+    dom.chatMessages.innerHTML = '';
+    dom.gameoverScreen.classList.add('hidden');
+    dom.pauseScreen.classList.add('hidden');
+    dom.shopScreen.classList.add('hidden');
+    shopOpen = false;
+    state = 'playing';
+    buildWeaponHotbar();
+  });
+
+  Net.on('hostDisconnected', () => {
+    returnToMenu();
+    openLobbyScreen();
+    setLobbyStatus('Oda kurucusu bağlantıyı kapattı.', 'error');
+  });
+
+  function startSoloGame() {
+    Net.disconnect();
+    window.SFX.init();
+    dom.startScreen.classList.add('hidden');
+    dom.lobbyScreen.classList.add('hidden');
+    dom.gameoverScreen.classList.add('hidden');
+    dom.pauseScreen.classList.add('hidden');
+    dom.shopScreen.classList.add('hidden');
+    dom.hud.classList.remove('hidden');
+    state = 'playing';
+    resetMatch();
+  }
+
+  function startOnlineHostMatch() {
+    window.SFX.init();
+    dom.startScreen.classList.add('hidden');
+    dom.lobbyScreen.classList.add('hidden');
+    dom.gameoverScreen.classList.add('hidden');
+    dom.pauseScreen.classList.add('hidden');
+    dom.shopScreen.classList.add('hidden');
+    dom.hud.classList.remove('hidden');
+    dom.chatMessages.innerHTML = '';
+    state = 'playing';
+    resetMatch();
+    Net.broadcast({ t: 'start', roomCode: Net.roomCode });
+    Net.broadcast(buildStatePacket());
+    sysChat(`🏠 Oda ${Net.roomCode} başladı! Arkadaşların kodla sonradan katılabilir.`);
+  }
+
+  function restartActiveGame() {
+    if (Net.mode === 'host') {
+      dom.gameoverScreen.classList.add('hidden');
+      dom.pauseScreen.classList.add('hidden');
+      dom.chatMessages.innerHTML = '';
+      state = 'playing';
+      resetMatch();
+      Net.broadcast({ t: 'restart' });
+      Net.broadcast(buildStatePacket());
+      sysChat('🔄 Yeni oyun başladı!');
+    } else if (Net.mode === 'solo') {
+      startSoloGame();
+    }
+  }
+
+  function openLobbyScreen() {
+    dom.inputPlayerName.value = Net.myName;
+    dom.startScreen.classList.add('hidden');
+    dom.hud.classList.add('hidden');
+    dom.pauseScreen.classList.add('hidden');
+    dom.gameoverScreen.classList.add('hidden');
+    dom.lobbyScreen.classList.remove('hidden');
+    if (!Net.connected) {
+      dom.lobbySetup.classList.remove('hidden');
+      dom.lobbyRoom.classList.add('hidden');
+      dom.lobbyStatus.classList.add('hidden');
+    }
+    state = 'lobby';
+  }
+
+  function returnToMenu() {
+    Net.disconnect();
+    shopOpen = false;
+    chatTyping = false;
+    mouse.down = false;
+    dom.hud.classList.add('hidden');
+    dom.lobbyScreen.classList.add('hidden');
+    dom.shopScreen.classList.add('hidden');
+    dom.pauseScreen.classList.add('hidden');
+    dom.gameoverScreen.classList.add('hidden');
+    dom.startScreen.classList.remove('hidden');
+    state = 'menu';
+  }
+
+  // ===== INPUT HANDLERS =====
   function resize() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
@@ -1828,12 +2845,21 @@
 
   canvas.addEventListener('mousedown', e => {
     window.SFX.init();
-    if (state !== 'playing') return;
+    if (state !== 'playing' || shopOpen || chatTyping) return;
     if (e.button === 0) {
       mouse.down = true;
-      fireWeapon();
+      const me = getMyPlayer();
+      if (me) {
+        const viewW = canvas.width;
+        const viewH = canvas.height;
+        mouse.worldX = mouse.screenX - viewW / 2 + camera.x;
+        mouse.worldY = mouse.screenY - viewH / 2 + camera.y;
+        me.angle = Math.atan2(mouse.worldY - me.y, mouse.worldX - me.x);
+      }
+      if (isAuthority()) fireWeaponFor(me);
+      else if (me) Net.sendToHost({ t: 'action', act: 'fire', ang: Number(me.angle.toFixed(2)) });
     } else if (e.button === 2) {
-      doMelee();
+      requestMelee();
     }
   });
 
@@ -1844,15 +2870,27 @@
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   window.addEventListener('wheel', e => {
-    if (state !== 'playing' || !player) return;
-    const unlocked = window.WEAPON_ORDER.filter(id => player.weapons[id].unlocked);
+    const me = getMyPlayer();
+    if (state !== 'playing' || shopOpen || !me) return;
+    const unlocked = window.WEAPON_ORDER.filter(id => me.weapons[id].unlocked);
     if (unlocked.length <= 1) return;
-    const idx = unlocked.indexOf(player.weaponId);
+    const idx = unlocked.indexOf(me.weaponId);
     const next = unlocked[(idx + (e.deltaY > 0 ? 1 : unlocked.length - 1)) % unlocked.length];
-    switchWeapon(next);
+    requestSwitchWeapon(next);
   }, { passive: true });
 
   window.addEventListener('keydown', e => {
+    // Allow normal typing inside inputs
+    if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+      if (e.code === 'Escape' && chatTyping) {
+        chatTyping = false;
+        dom.chatForm.classList.add('hidden');
+        dom.chatHint.classList.remove('hidden');
+        dom.chatInput.blur();
+      }
+      return;
+    }
+
     keys[e.code] = true;
 
     if (e.code === 'KeyM') {
@@ -1861,45 +2899,56 @@
       return;
     }
 
-    if (state === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
-      startNewGame();
-      return;
-    }
-
     if (e.code === 'KeyB') {
-      if (state === 'playing' || state === 'paused') openShop();
-      else if (state === 'shop') closeShop();
+      if (state === 'playing' || state === 'paused') {
+        if (shopOpen) closeShop();
+        else openShop();
+      }
       return;
     }
 
     if (e.code === 'Escape' || e.code === 'KeyP') {
-      togglePause();
+      if (state === 'playing' || state === 'paused') togglePause();
       return;
     }
 
-    if (state !== 'playing') return;
+    if (state !== 'playing' || shopOpen) return;
 
-    if (e.code === 'KeyR') startReload();
+    if (e.code === 'KeyY' && isOnline()) {
+      e.preventDefault();
+      e.stopPropagation();
+      chatTyping = true;
+      dom.chatForm.classList.remove('hidden');
+      dom.chatHint.classList.add('hidden');
+      setTimeout(() => {
+        dom.chatInput.value = '';
+        dom.chatInput.focus();
+      }, 0);
+      return;
+    }
+
+    if (e.code === 'KeyR') requestReload();
     else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       e.preventDefault();
-      doDash();
-    } else if (e.code === 'KeyV') doMelee();
-    else if (e.code === 'KeyG') throwGrenade();
-    else if (e.code === 'KeyT') deployTurret();
-    else if (e.code === 'Digit1') switchWeapon('pistol');
-    else if (e.code === 'Digit2') switchWeapon('shotgun');
-    else if (e.code === 'Digit3') switchWeapon('rifle');
-    else if (e.code === 'Digit4') switchWeapon('sniper');
+      requestDash();
+    } else if (e.code === 'KeyV') requestMelee();
+    else if (e.code === 'KeyG') requestGrenade();
+    else if (e.code === 'KeyT') requestTurret();
+    else if (e.code === 'Digit1') requestSwitchWeapon('pistol');
+    else if (e.code === 'Digit2') requestSwitchWeapon('shotgun');
+    else if (e.code === 'Digit3') requestSwitchWeapon('rifle');
+    else if (e.code === 'Digit4') requestSwitchWeapon('sniper');
     else if (e.code === 'KeyE') {
-      const interact = getNearestInteractable();
-      if (interact && interact.type === 'workbench') {
+      const me = getMyPlayer();
+      const inter = getNearestInteractableFor(me);
+      if (inter && inter.type === 'workbench') {
         openShop();
-      } else if (interact && interact.type === 'barricade' && repairCooldown <= 0) {
-        repairEntry(interact.target);
-        repairCooldown = 0.42;
+      } else if (inter && inter.type === 'barricade' && isAuthority() && me.repairCd <= 0) {
+        repairEntryFor(me, inter.target);
+        me.repairCd = 0.42;
       }
     } else if (e.code === 'Enter' && intermission) {
-      startWave(wave + 1);
+      requestSkipWave();
     }
   });
 
@@ -1907,37 +2956,86 @@
     keys[e.code] = false;
   });
 
-  // Button Bindings
-  function startNewGame() {
-    window.SFX.init();
-    dom.startScreen.classList.add('hidden');
-    dom.gameoverScreen.classList.add('hidden');
-    dom.pauseScreen.classList.add('hidden');
-    dom.shopScreen.classList.add('hidden');
-    dom.hud.classList.remove('hidden');
-    state = 'playing';
-    resetGame();
-  }
+  // Chat submit
+  dom.chatForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const txt = dom.chatInput.value.trim();
+    if (txt) Net.sendChat(txt);
+    dom.chatInput.value = '';
+    chatTyping = false;
+    dom.chatForm.classList.add('hidden');
+    dom.chatHint.classList.remove('hidden');
+    dom.chatInput.blur();
+  });
 
-  dom.btnStart.addEventListener('click', startNewGame);
-  dom.btnRestart.addEventListener('click', startNewGame);
-  dom.btnRestartPause.addEventListener('click', startNewGame);
-  dom.btnResume.addEventListener('click', togglePause);
+  // Button Bindings
+  dom.btnStart.addEventListener('click', startSoloGame);
+  dom.btnOnlineOpen.addEventListener('click', openLobbyScreen);
+  dom.btnLobbyBack.addEventListener('click', returnToMenu);
+  dom.btnLobbyLeave.addEventListener('click', () => {
+    Net.disconnect();
+    dom.lobbyRoom.classList.add('hidden');
+    dom.lobbySetup.classList.remove('hidden');
+    dom.lobbyStatus.classList.add('hidden');
+  });
+
+  dom.btnCreateRoom.addEventListener('click', async () => {
+    dom.btnCreateRoom.disabled = true;
+    await Net.hostRoom(dom.inputPlayerName.value);
+    dom.btnCreateRoom.disabled = false;
+  });
+
+  dom.btnJoinRoom.addEventListener('click', async () => {
+    dom.btnJoinRoom.disabled = true;
+    await Net.joinRoom(dom.inputRoomCode.value, dom.inputPlayerName.value);
+    dom.btnJoinRoom.disabled = false;
+  });
+
+  dom.inputRoomCode.addEventListener('keydown', e => {
+    if (e.key === 'Enter') dom.btnJoinRoom.click();
+  });
+
+  dom.btnCopyCode.addEventListener('click', () => copyText(Net.roomCode, dom.btnCopyCode, '📋 Kodu Kopyala'));
+  dom.btnCopyLink.addEventListener('click', () => copyText(getInviteUrl(), dom.btnCopyLink, '🔗 Davet Linki'));
+  dom.btnRoomCopy.addEventListener('click', () => {
+    copyText(getInviteUrl(), dom.btnRoomCopy, `🌐 ODA: ${Net.roomCode} 📋`);
+  });
+
+  dom.btnLobbyStart.addEventListener('click', startOnlineHostMatch);
+  dom.btnRestart.addEventListener('click', restartActiveGame);
+  dom.btnRestartPause.addEventListener('click', restartActiveGame);
+  dom.btnBackMenu.addEventListener('click', returnToMenu);
+  dom.btnGoMenu.addEventListener('click', returnToMenu);
+  dom.btnResume.addEventListener('click', () => {
+    dom.pauseScreen.classList.add('hidden');
+    if (state === 'paused') state = 'playing';
+  });
   dom.btnPause.addEventListener('click', togglePause);
-  dom.btnShop.addEventListener('click', () => state === 'shop' ? closeShop() : openShop());
+  dom.btnShop.addEventListener('click', () => shopOpen ? closeShop() : openShop());
   dom.btnPauseShop.addEventListener('click', openShop);
   dom.btnCloseShop.addEventListener('click', closeShop);
   dom.btnOpenShopInter.addEventListener('click', openShop);
-  dom.btnSkipWave.addEventListener('click', () => {
-    if (state === 'playing' && intermission) startWave(wave + 1);
-  });
+  dom.btnSkipWave.addEventListener('click', requestSkipWave);
   dom.btnMute.addEventListener('click', () => {
     const muted = window.SFX.toggleMute();
     dom.btnMute.textContent = muted ? '🔇' : '🔊';
   });
 
+  // Auto-open lobby if ?oda=XXXX invite parameter is present in URL!
+  function checkInviteParam() {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('oda');
+    if (code && code.trim()) {
+      openLobbyScreen();
+      dom.inputRoomCode.value = code.trim().toUpperCase();
+      setLobbyStatus(`Davet kodu algılandı: ${code.trim().toUpperCase()} — "KATIL" butonuna tıkla!`, 'info');
+    }
+  }
+
   // Boot & Main Loop
   loadHighScore();
+  checkInviteParam();
+
   function loop(now) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;

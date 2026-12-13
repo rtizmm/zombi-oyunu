@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SIĞINAK: Ölü Gecesi — 2D Zombi Hayatta Kalma</title>
+  <title>SIĞINAK: Ölü Gecesi — 2D Online Zombi Hayatta Kalma</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -15,35 +15,46 @@
 
     <!-- HUD -->
     <div id="hud" class="hidden">
-      <!-- Top Left: Player Vitals -->
-      <div class="hud-panel hud-top-left">
-        <div class="stat-row">
-          <span class="stat-label">CAN</span>
-          <div class="bar-track hp-track">
-            <div id="hp-bar" class="bar-fill hp-fill" style="width: 100%"></div>
-            <span id="hp-text" class="bar-text">100 / 100</span>
+      <!-- Top Left: Player Vitals + Co-op Squad Panel -->
+      <div class="hud-left-stack">
+        <div class="hud-panel hud-vitals">
+          <div class="stat-row">
+            <span class="stat-label">CAN</span>
+            <div class="bar-track hp-track">
+              <div id="hp-bar" class="bar-fill hp-fill" style="width: 100%"></div>
+              <span id="hp-text" class="bar-text">100 / 100</span>
+            </div>
+          </div>
+          <div class="stat-row compact">
+            <span class="stat-label">KAÇIŞ</span>
+            <div class="bar-track dash-track">
+              <div id="dash-bar" class="bar-fill dash-fill" style="width: 100%"></div>
+            </div>
+          </div>
+          <div class="currency-row">
+            <div class="currency-badge scrap-badge" title="Hurda (Silah ve Yükseltme)">
+              <span class="badge-icon">⚙</span>
+              <span id="scrap-count">50</span>
+              <span class="badge-unit">HURDA</span>
+            </div>
+            <div class="currency-badge kill-badge" title="Öldürülen Zombi">
+              <span class="badge-icon">💀</span>
+              <span id="kill-count">0</span>
+              <span class="badge-unit">ZOMBİ</span>
+            </div>
+            <div id="active-buff-badge" class="currency-badge buff-badge hidden">
+              <span id="active-buff-text">2X HASAR</span>
+            </div>
           </div>
         </div>
-        <div class="stat-row compact">
-          <span class="stat-label">KAÇIŞ</span>
-          <div class="bar-track dash-track">
-            <div id="dash-bar" class="bar-fill dash-fill" style="width: 100%"></div>
+
+        <!-- Co-op Squad Status Panel -->
+        <div id="squad-panel" class="hud-panel squad-panel hidden">
+          <div class="squad-header">
+            <span>👥 TAKIM</span>
+            <span id="hud-ping" class="ping-badge">HOST</span>
           </div>
-        </div>
-        <div class="currency-row">
-          <div class="currency-badge scrap-badge" title="Hurda (Silah ve Yükseltme)">
-            <span class="badge-icon">⚙</span>
-            <span id="scrap-count">50</span>
-            <span class="badge-unit">HURDA</span>
-          </div>
-          <div class="currency-badge kill-badge" title="Öldürülen Zombi">
-            <span class="badge-icon">💀</span>
-            <span id="kill-count">0</span>
-            <span class="badge-unit">ZOMBİ</span>
-          </div>
-          <div id="active-buff-badge" class="currency-badge buff-badge hidden">
-            <span id="active-buff-text">2X HASAR</span>
-          </div>
+          <div id="squad-list" class="squad-list"></div>
         </div>
       </div>
 
@@ -56,13 +67,18 @@
         <div id="barricade-summary" class="barricade-dots" title="Ev Barikat Durumu"></div>
       </div>
 
-      <!-- Top Right: Controls & Quick Buttons -->
+      <!-- Top Right: Controls, Room Code & Quick Buttons -->
       <div class="hud-panel hud-top-right">
-        <div class="score-line">SKOR: <strong id="score-count">0</strong></div>
+        <div class="top-right-meta">
+          <button id="btn-room-copy" class="room-pill hidden" title="Oda davet linkini kopyala">
+            🌐 ODA: <strong id="hud-room-code">----</strong> 📋
+          </button>
+          <div class="score-line">SKOR: <strong id="score-count">0</strong></div>
+        </div>
         <div class="hud-actions">
           <button id="btn-shop" class="hud-btn accent" title="Mağaza (B)">🛒 Mağaza [B]</button>
           <button id="btn-mute" class="hud-btn" title="Ses (M)">🔊</button>
-          <button id="btn-pause" class="hud-btn" title="Duraklat (ESC)">⏸</button>
+          <button id="btn-pause" class="hud-btn" title="Menü / Duraklat (ESC)">⏸</button>
         </div>
       </div>
 
@@ -72,7 +88,13 @@
         <div id="wave-banner-sub">Barikatları koru!</div>
       </div>
 
-      <!-- Context Prompt (Repair / Next Wave) -->
+      <!-- Downed Warning Banner -->
+      <div id="downed-banner" class="hidden">
+        <div class="downed-title">🩸 YARALANDIN!</div>
+        <div id="downed-sub" class="downed-sub">Takım arkadaşın seni [E] ile kaldırabilir — 25 sn</div>
+      </div>
+
+      <!-- Context Prompt (Repair / Revive / Workbench) -->
       <div id="context-prompt" class="hidden">
         <span class="key-cap">E</span> <span id="context-prompt-text">Barikat Onar</span>
       </div>
@@ -82,6 +104,15 @@
         <span>Sonraki dalga <strong id="intermission-timer">8</strong> sn — </span>
         <button id="btn-open-shop-inter" class="inline-btn">Mağaza [B]</button>
         <button id="btn-skip-wave" class="inline-btn primary">Hemen Başlat [ENTER]</button>
+      </div>
+
+      <!-- Online Chat Box (Bottom Left above utilities) -->
+      <div id="chat-box" class="chat-box hidden">
+        <div id="chat-messages" class="chat-messages"></div>
+        <form id="chat-form" class="chat-form hidden">
+          <input id="chat-input" type="text" maxlength="90" placeholder="Mesaj yaz ve Enter'a bas..." autocomplete="off" />
+        </form>
+        <div id="chat-hint" class="chat-hint">Sohbet için [Y] tuşuna bas</div>
       </div>
 
       <!-- Bottom Left: Utilities (Grenade, Turret, Melee) -->
@@ -122,11 +153,11 @@
     <!-- START SCREEN -->
     <div id="start-screen" class="overlay">
       <div class="modal-card start-card">
-        <div class="eyebrow">2D EV SAVUNMA &amp; HAYATTA KALMA</div>
+        <div class="eyebrow">2D EV SAVUNMA • TEK OYUNCULU &amp; ONLINE CO-OP</div>
         <h1 class="game-title">SIĞINAK<span class="title-accent">: ÖLÜ GECESİ</span></h1>
         <p class="subtitle">
-          Gece çöktü. Evin kapı ve pencerelerini barikatla, dalga dalga saldıran zombileri püskürt,
-          hurda topla ve cephaneliğini güçlendir!
+          Gece çöktü. Tek başına ya da 4 kişiye kadar arkadaşlarınla aynı evde sığın, kapı ve pencereleri barikatla,
+          zombi dalgalarına karşı hayatta kal!
         </p>
 
         <div class="controls-grid">
@@ -134,15 +165,81 @@
           <div class="ctrl-item"><kbd>Fare / Sol Tık</kbd><span>Nişan &amp; Ateş</span></div>
           <div class="ctrl-item"><kbd>Sağ Tık / V</kbd><span>Bıçak &amp; İtme</span></div>
           <div class="ctrl-item"><kbd>Space / Shift</kbd><span>Hızlı Kaçış (Dash)</span></div>
-          <div class="ctrl-item"><kbd>E</kbd><span>Barikat Onar (+Hurda)</span></div>
+          <div class="ctrl-item"><kbd>E</kbd><span>Barikat Onar / Arkadaş Kaldır</span></div>
           <div class="ctrl-item"><kbd>R</kbd><span>Şarjör Değiştir</span></div>
           <div class="ctrl-item"><kbd>G</kbd> / <kbd>T</kbd><span>Bomba / Taret Kur</span></div>
-          <div class="ctrl-item"><kbd>B</kbd> / <kbd>1-4</kbd><span>Mağaza / Silahlar</span></div>
+          <div class="ctrl-item"><kbd>B</kbd> / <kbd>Y</kbd><span>Mağaza / Sohbet</span></div>
         </div>
 
         <div class="best-record" id="start-highscore">En Yüksek Skor: 0 (Dalga 0)</div>
 
-        <button id="btn-start" class="primary-cta">HAYATTA KALMAYA BAŞLA</button>
+        <div class="start-actions">
+          <button id="btn-start" class="primary-cta">TEK OYUNCULU BAŞLA</button>
+          <button id="btn-online-open" class="online-cta">🌐 ONLINE CO-OP (2-4 KİŞİ)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ONLINE CO-OP LOBBY OVERLAY -->
+    <div id="lobby-screen" class="overlay hidden">
+      <div class="modal-card lobby-card">
+        <div class="lobby-header">
+          <div>
+            <div class="eyebrow online">PEER-TO-PEER CO-OP (SUNUCUSUZ ANINDA BAĞLANTI)</div>
+            <h2>🌐 ONLINE CO-OP LOBİSİ</h2>
+          </div>
+          <button id="btn-lobby-back" class="hud-btn">← Geri</button>
+        </div>
+
+        <div class="lobby-name-row">
+          <label for="input-player-name">Takma Adın:</label>
+          <input id="input-player-name" type="text" maxlength="14" placeholder="Oyuncu Adı" />
+        </div>
+
+        <div id="lobby-status" class="lobby-status hidden"></div>
+
+        <!-- Mode Selector (before connecting) -->
+        <div id="lobby-setup" class="lobby-split">
+          <div class="lobby-box">
+            <h3>🏠 YENİ ODA KUR</h3>
+            <p>Anında 4 haneli oda kodu ve davet linki oluştur. Arkadaşların oyun devam ederken bile sonradan katılabilir!</p>
+            <button id="btn-create-room" class="online-cta full">ODA OLUŞTUR</button>
+          </div>
+          <div class="lobby-box">
+            <h3>🚪 ODAYA KATIL</h3>
+            <p>Arkadaşının paylaştığı 4 haneli oda kodunu girip aynı sığınağa bağlan.</p>
+            <div class="join-row">
+              <input id="input-room-code" type="text" maxlength="8" placeholder="Örn: 4829" />
+              <button id="btn-join-room" class="primary-cta compact-btn">KATIL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Room View (after creating or joining) -->
+        <div id="lobby-room" class="lobby-room hidden">
+          <div class="room-code-banner">
+            <div>
+              <div class="rc-label">ODA KODU</div>
+              <div id="lobby-room-code" class="rc-value">----</div>
+            </div>
+            <div class="rc-actions">
+              <button id="btn-copy-code" class="hud-btn accent">📋 Kodu Kopyala</button>
+              <button id="btn-copy-link" class="hud-btn">🔗 Davet Linki</button>
+            </div>
+          </div>
+
+          <div class="lobby-players-header">
+            <span>BAĞLI OYUNCULAR</span>
+            <span id="lobby-player-count">1 / 4</span>
+          </div>
+          <div id="lobby-player-list" class="lobby-player-list"></div>
+
+          <div class="lobby-footer-actions">
+            <button id="btn-lobby-start" class="primary-cta">OYUNU BAŞLAT</button>
+            <div id="lobby-guest-wait" class="guest-wait hidden">Oda kurucusunun oyunu başlatması bekleniyor...</div>
+            <button id="btn-lobby-leave" class="danger-cta compact-btn">Odadan Ayrıl</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -152,7 +249,7 @@
         <div class="shop-header">
           <div>
             <h2>🔧 SIĞINAK TEZGAHI</h2>
-            <p class="shop-sub">Oyun duraklatıldı — Hurdalarınla silah, mühimmat ve geliştirme al.</p>
+            <p id="shop-sub-text" class="shop-sub">Oyun duraklatıldı — Hurdalarınla silah, mühimmat ve geliştirme al.</p>
           </div>
           <div class="shop-header-right">
             <div class="shop-scrap">⚙ <span id="shop-scrap-count">0</span> HURDA</div>
@@ -180,11 +277,12 @@
     <!-- PAUSE OVERLAY -->
     <div id="pause-screen" class="overlay hidden">
       <div class="modal-card compact-card">
-        <h2>OYUN DURAKLATILDI</h2>
+        <h2 id="pause-title">OYUN DURAKLATILDI</h2>
         <div class="button-stack">
           <button id="btn-resume" class="primary-cta">Devam Et</button>
           <button id="btn-pause-shop" class="secondary-cta">Tezgah / Mağaza [B]</button>
           <button id="btn-restart-pause" class="danger-cta">Baştan Başla</button>
+          <button id="btn-back-menu" class="danger-cta">Ana Menüye Dön</button>
         </div>
       </div>
     </div>
@@ -193,7 +291,7 @@
     <div id="gameover-screen" class="overlay hidden">
       <div class="modal-card compact-card gameover-card">
         <div class="eyebrow danger">SIĞINAK DÜŞTÜ</div>
-        <h2>ÖLDÜN</h2>
+        <h2 id="go-title">ÖLDÜN</h2>
         <div class="stats-summary">
           <div class="summary-box">
             <span>ULAŞILAN DALGA</span>
@@ -212,7 +310,14 @@
             <strong id="go-best">0</strong>
           </div>
         </div>
-        <button id="btn-restart" class="primary-cta">TEKRAR OYNA</button>
+
+        <div id="go-scoreboard" class="go-scoreboard hidden"></div>
+
+        <div class="button-stack">
+          <button id="btn-restart" class="primary-cta">TEKRAR OYNA</button>
+          <div id="go-guest-wait" class="guest-wait hidden">Kurucunun oyunu yeniden başlatması bekleniyor...</div>
+          <button id="btn-go-menu" class="danger-cta">Ana Menü</button>
+        </div>
       </div>
     </div>
   </div>
@@ -221,6 +326,7 @@
   <script src="js/weapons.js"></script>
   <script src="js/map.js"></script>
   <script src="js/entities.js"></script>
+  <script src="js/net.js"></script>
   <script src="js/game.js"></script>
 </body>
 </html>
