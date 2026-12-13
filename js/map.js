@@ -46,9 +46,13 @@ class SafehouseMap {
       { x: 960, y: 385, w: 158, h: 52, kind: 'counter', label: 'Mutfak Adası' },
       { x: 405, y: 742, w: 112, h: 78, kind: 'bed', label: 'Yatak' },
       { x: 1140, y: 775, w: 120, h: 48, kind: 'workbench', label: 'Tezgah [B]' },
+      { x: 842, y: 278, w: 72, h: 42, kind: 'generator', label: 'Jeneratör [E]' },
     ];
 
     this.workbench = this.furniture[4];
+    this.generator = this.furniture[5];
+    this.generatorCd = 0;
+    this.generatorMaxCd = 38;
 
     // Interior warm light fixtures
     this.lights = [
@@ -600,6 +604,29 @@ class SafehouseMap {
       ctx.font = 'bold 11px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('🔧 TEZGAH [B]', f.x + f.w / 2, f.y + f.h / 2 + 4);
+    } else if (f.kind === 'generator') {
+      const ready = this.generatorCd <= 0;
+      const pulse = ready ? (0.35 + Math.sin(time * 6) * 0.25) : 0.15;
+      ctx.strokeStyle = ready ? `rgba(56, 189, 248, ${pulse + 0.4})` : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(f.x - 4, f.y - 4, f.w + 8, f.h + 8);
+
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(f.x, f.y, f.w, f.h);
+      ctx.fillStyle = ready ? '#0369a1' : '#334155';
+      ctx.fillRect(f.x + 4, f.y + 4, f.w - 8, f.h - 8);
+
+      // Cooldown progress bar inside generator
+      if (!ready) {
+        const pct = Math.max(0, 1 - this.generatorCd / this.generatorMaxCd);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(f.x + 6, f.y + f.h - 9, (f.w - 12) * pct, 4);
+      }
+
+      ctx.fillStyle = ready ? '#e0f2fe' : '#94a3b8';
+      ctx.font = 'bold 10px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(ready ? '⚡ ŞOK [E]' : `⚡ ${Math.ceil(this.generatorCd)}s`, f.x + f.w / 2, f.y + f.h / 2 + 2);
     }
     ctx.restore();
   }

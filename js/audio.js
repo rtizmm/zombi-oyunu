@@ -1,4 +1,4 @@
-// Procedural Web Audio API sound effects engine — zero external assets required
+// Procedural Web Audio API sound effects engine — v2.0 (guns, flame, tesla, thunder, boss, ping)
 class SoundEngine {
   constructor() {
     this.ctx = null;
@@ -11,7 +11,7 @@ class SoundEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
-      this.noiseBuffer = this._createNoiseBuffer(1.2);
+      this.noiseBuffer = this._createNoiseBuffer(1.6);
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
@@ -86,6 +86,13 @@ class SoundEngine {
     } else if (weaponId === 'sniper') {
       this._playNoise(0.32, 1200, 'bandpass', 0.4);
       this._playTone(340, 42, 0.26, 'sawtooth', 0.3);
+    } else if (weaponId === 'flamethrower') {
+      this._playNoise(0.11, 620, 'bandpass', 0.18);
+      this._playTone(140, 90, 0.08, 'sawtooth', 0.07);
+    } else if (weaponId === 'tesla') {
+      this._playTone(1250, 280, 0.14, 'sawtooth', 0.18);
+      this._playTone(840, 1620, 0.1, 'square', 0.12);
+      this._playNoise(0.12, 3200, 'highpass', 0.18);
     } else if (weaponId === 'turret') {
       this._playNoise(0.06, 2600, 'highpass', 0.11);
       this._playTone(360, 120, 0.055, 'square', 0.08);
@@ -112,15 +119,63 @@ class SoundEngine {
 
   hit(crit = false) {
     this.init();
-    if (crit) {
-      this._playTone(780, 1250, 0.07, 'triangle', 0.14);
-    }
+    if (crit) this._playTone(780, 1250, 0.07, 'triangle', 0.14);
     this._playNoise(0.055, 950, 'lowpass', 0.14);
   }
 
   zombieDie(isBrute = false) {
     this.init();
     this._playTone(isBrute ? 110 : 175, 42, isBrute ? 0.35 : 0.2, 'sawtooth', isBrute ? 0.22 : 0.13);
+  }
+
+  bossRoar() {
+    this.init();
+    this._playTone(92, 36, 0.85, 'sawtooth', 0.38);
+    this._playNoise(0.75, 380, 'lowpass', 0.32);
+    setTimeout(() => this._playTone(75, 30, 0.65, 'sawtooth', 0.3), 180);
+  }
+
+  spit() {
+    this.init();
+    this._playTone(540, 210, 0.13, 'sine', 0.13);
+    this._playNoise(0.09, 1900, 'bandpass', 0.12);
+  }
+
+  molotovBreak() {
+    this.init();
+    this._playNoise(0.22, 3400, 'highpass', 0.28);
+    this._playNoise(0.42, 650, 'lowpass', 0.34);
+    this._playTone(180, 65, 0.28, 'sawtooth', 0.16);
+  }
+
+  minePlace() {
+    this.init();
+    this._playTone(620, 980, 0.08, 'square', 0.13);
+  }
+
+  shockwave() {
+    this.init();
+    this._playTone(960, 110, 0.42, 'sawtooth', 0.26);
+    this._playTone(440, 1480, 0.25, 'square', 0.16);
+    this._playNoise(0.35, 2400, 'highpass', 0.26);
+  }
+
+  thunder() {
+    this.init();
+    this._playNoise(1.35, 190, 'lowpass', 0.34);
+    this._playTone(72, 24, 1.1, 'triangle', 0.22);
+  }
+
+  ping() {
+    this.init();
+    this._playTone(980, 1420, 0.1, 'sine', 0.14);
+    setTimeout(() => this._playTone(1420, 1680, 0.12, 'sine', 0.11), 85);
+  }
+
+  combo() {
+    this.init();
+    this._playTone(520, 880, 0.12, 'triangle', 0.14);
+    setTimeout(() => this._playTone(880, 1320, 0.16, 'triangle', 0.14), 90);
   }
 
   playerHurt() {
